@@ -39,3 +39,6 @@ env/
 # OS
 .DS_Store
 Thumbs.db
+
+# Map config with the Mapbox key (written at deploy time)
+config.js

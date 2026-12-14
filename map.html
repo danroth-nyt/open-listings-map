@@ -16,6 +16,7 @@
     
     <!-- Supabase Client -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    <script src="config.js"></script>
     
     <style>
         :root {
@@ -140,7 +141,7 @@
         }
         
         #map.with-filters {
-            top: 60px;
+            top: var(--filter-bar-height, 60px);
         }
         
         .mapboxgl-popup-content {
@@ -567,6 +568,146 @@
             box-shadow: var(--shadow-sm);
         }
         
+        /* ============================================================
+           BUILDING DETAILS (owner, agent, sale, permits, violations)
+           Forced light theme, like the rest of the popup
+           ============================================================ */
+        .bldg-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 8px;
+        }
+
+        .bldg-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 600;
+            line-height: 1.6;
+            border: 1px solid currentColor;
+            background: #ffffff;
+            white-space: nowrap;
+        }
+
+        .bldg-chip-sold { color: #E65100; }
+        .bldg-chip-reno { color: #6200EA; }
+        .bldg-chip-small { color: #1565C0; }
+        .bldg-chip-viol { color: #B71C1C; }
+        .bldg-chip-target { color: #C2185B; }
+
+        .bldg-card {
+            margin-bottom: 12px;
+            padding: 12px 14px;
+            background: #ffffff;
+            border: 1px solid #e9ecef;
+            border-radius: var(--radius-md);
+            font-size: 12px;
+            color: #343a40;
+        }
+
+        .bldg-card-title {
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+            color: #6c757d;
+            margin-bottom: 8px;
+        }
+
+        .bldg-row {
+            display: grid;
+            grid-template-columns: 74px 1fr;
+            gap: 8px;
+            padding: 3px 0;
+            line-height: 1.4;
+        }
+
+        .bldg-row-label {
+            color: #6c757d;
+            font-weight: 500;
+        }
+
+        .bldg-row-value {
+            color: #212529;
+            font-weight: 600;
+            overflow-wrap: anywhere;
+        }
+
+        .bldg-row-note {
+            display: block;
+            color: #6c757d;
+            font-weight: 400;
+        }
+
+        .bldg-more summary {
+            cursor: pointer;
+            color: #00796B;
+            font-weight: 600;
+            margin-top: 6px;
+            padding: 4px 0;
+            list-style: none;
+        }
+
+        .bldg-more summary::-webkit-details-marker {
+            display: none;
+        }
+
+        .bldg-more summary::before {
+            content: '▸ ';
+        }
+
+        .bldg-more[open] summary::before {
+            content: '▾ ';
+        }
+
+        .bldg-link {
+            color: #00796B;
+            font-weight: 600;
+            text-decoration: none;
+        }
+
+        .bldg-link:hover {
+            text-decoration: underline;
+        }
+
+        .bldg-empty {
+            color: #6c757d;
+            font-style: italic;
+        }
+
+        .legend-ring {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            margin-right: 8px;
+            border: 3px solid #E91E63;
+            background: rgba(233, 30, 99, 0.15);
+        }
+
+        .filter-group.bldg-control.hidden {
+            display: none;
+        }
+
+        @media (max-width: 767px) {
+            .bldg-row {
+                grid-template-columns: 68px 1fr;
+            }
+
+            .bldg-more summary {
+                padding: 10px 0;
+            }
+
+            .legend-ring {
+                width: 10px;
+                height: 10px;
+                margin-right: 6px;
+            }
+        }
+
         /* Filter Bar Styles */
         .filter-bar {
             position: absolute;
@@ -616,7 +757,7 @@
         }
         
         .filter-toggle.active {
-            top: 60px;
+            top: var(--filter-bar-height, 60px);
         }
         
         .filter-content {
@@ -1295,6 +1436,33 @@
                 </select>
             </div>
             
+            <div class="filter-group bldg-control hidden">
+                <label class="filter-label" for="filter-color-by">Color:</label>
+                <select id="filter-color-by" class="filter-select">
+                    <option value="status">New vs existing</option>
+                    <option value="building">Building signals</option>
+                </select>
+            </div>
+            
+            <div class="filter-group bldg-control hidden">
+                <label class="filter-label" for="filter-building">Building:</label>
+                <select id="filter-building" class="filter-select">
+                    <option value="">Any</option>
+                    <option value="small">Small (6–30 units)</option>
+                    <option value="sold">Sold in last 18 mo</option>
+                    <option value="reno">Renovating</option>
+                    <option value="viol">Open violations</option>
+                </select>
+            </div>
+            
+            <div class="filter-group bldg-control hidden" id="targets-control">
+                <label class="filter-label" for="filter-targets">Targets:</label>
+                <label class="filter-toggle-switch">
+                    <input type="checkbox" id="filter-targets">
+                    <span class="filter-slider"></span>
+                </label>
+            </div>
+            
             <div class="filter-results-count" id="filter-results-count">
                 0 listings
             </div>
@@ -1312,14 +1480,16 @@
     </div>
     
     <div class="legend">
-        <div class="legend-title">Listing Status</div>
-        <div class="legend-item">
-            <div class="legend-color" style="background-color: #00E676;"></div>
-            <span>New Addition</span>
-        </div>
-        <div class="legend-item">
-            <div class="legend-color" style="background-color: #37474F;"></div>
-            <span>Existing Listing</span>
+        <div class="legend-title" id="legend-title">Listing Status</div>
+        <div id="legend-items">
+            <div class="legend-item">
+                <div class="legend-color" style="background-color: #00E676;"></div>
+                <span>New Addition</span>
+            </div>
+            <div class="legend-item">
+                <div class="legend-color" style="background-color: #37474F;"></div>
+                <span>Existing Listing</span>
+            </div>
         </div>
         <div style="margin-top: 15px; padding-top: 15px; border-top: 1px solid var(--neutral-300);">
             <button id="logout-button" onclick="handleLogout()">
@@ -1332,7 +1502,10 @@
         // ============================================================
         // CONFIGURATION - Replace these with your actual credentials
         // ============================================================
-        const MAPBOX_TOKEN = 'pk.eyJ1IjoicmRhbjY4OSIsImEiOiJjbWo2MXlwbDMwN3lxM2VvbWt3ODdxamZtIn0.4-xgJ_cFt_nhrMcBG6Jh3g';
+        // The Mapbox key lives in config.js, which is not in git. The Pages
+        // workflow writes it from the MAPBOX_TOKEN repository secret; for local
+        // use, copy config.example.js to config.js and fill it in.
+        const MAPBOX_TOKEN = (window.MAP_CONFIG && window.MAP_CONFIG.mapboxToken) || '';
         const SUPABASE_URL = 'https://wiufnhadffqkfeiydjzj.supabase.co';
         const SUPABASE_ANON_KEY = 'sb_publishable_MljOvYoCOaTZATg7pTQDZg_uZWZyxy2';
         
@@ -1594,6 +1767,12 @@
             }
         });
         
+        if (!MAPBOX_TOKEN) {
+            console.error('Missing Mapbox key: config.js was not found or has no mapboxToken.');
+            const loadingEl = document.getElementById('loading');
+            if (loadingEl) loadingEl.textContent = 'Map key missing: config.js was not deployed.';
+        }
+
         // Initialize Mapbox map
         mapboxgl.accessToken = MAPBOX_TOKEN;
         
@@ -1665,6 +1844,348 @@
         }
         
         // ============================================================
+        // BUILDING DETAILS (owner, managing agent, last sale, permits,
+        // violations) from public.map_building_details() and target
+        // buildings with no listing from public.map_target_buildings().
+        // Both are signed-in-only database functions; see
+        // sql/map_building_details.sql. If they're missing, the map
+        // works exactly as before and the building controls stay hidden.
+        // ============================================================
+        const RECENT_SALE_MONTHS = 18;      // "Sold" = deed recorded within this window
+        const TARGET_ZIPS = ['10028', '10128'];
+        const TARGET_MIN_SCORE = 6;
+
+        const STATUS_COLOR_EXPR = [
+            'match', ['get', 'status'],
+            'addition', '#00E676',  // Green for additions
+            '#37474F'               // Dark grey for existing
+        ];
+        // Building signal colors, in priority order (a building that was
+        // sold AND is renovating shows as sold).
+        const BUILDING_CATEGORIES = [
+            { key: 'sold',  label: `Sold in last ${RECENT_SALE_MONTHS} months`, color: '#FF9100' },
+            { key: 'reno',  label: 'Renovation permits (12 mo)',             color: '#7C4DFF' },
+            { key: 'small', label: 'Small building (6–30 units)',            color: '#2979FF' },
+            { key: 'other', label: 'Other building',                         color: '#78909C' },
+            { key: 'none',  label: 'No building data',                       color: '#CFD8DC' }
+        ];
+        const BUILDING_COLOR_EXPR = ['match', ['get', 'bldgCat']]
+            .concat(...BUILDING_CATEGORIES.slice(0, -1).map(c => [c.key, c.color]))
+            .concat([BUILDING_CATEGORIES[BUILDING_CATEGORIES.length - 1].color]);
+
+        let buildingByAddress = new Map();  // normalized address -> details row
+        let targetGeoJSON = null;
+        let buildingDataLoaded = false;
+
+        // Same normalization as enrich.listing_buildings: upper case,
+        // trailing ZIP removed, spaces collapsed.
+        function normAddrKey(address) {
+            return String(address || '')
+                .trim()
+                .replace(/,?\s*\d{5}$/, '')
+                .replace(/\s+/g, ' ')
+                .toUpperCase();
+        }
+
+        function escapeHtml(str) {
+            return escapeHtmlAttr(str);
+        }
+
+        // "BLDG MANAGEMENT CO., INC." -> "BLDG Management Co., Inc."
+        const KEEP_UPPER = new Set(['LLC', 'LP', 'LLP', 'BLDG', 'NYC', 'NY', 'USA', 'II', 'III', 'IV', 'REIT', 'HDFC', 'JV']);
+        function nameCase(str) {
+            if (!str) return '';
+            const s = String(str).trim();
+            if (s !== s.toUpperCase()) return s;  // already mixed case
+            return s.toLowerCase().replace(/[a-z0-9][a-z0-9'&.-]*/g, word => {
+                const bare = word.replace(/[.,]/g, '').toUpperCase();
+                if (KEEP_UPPER.has(bare)) return word.toUpperCase();
+                if (/\d/.test(word) && /[a-z]/.test(word) && !/^\d+(st|nd|rd|th)$/.test(word)) return word.toUpperCase();  // e.g. 333E81
+                return word.charAt(0).toUpperCase() + word.slice(1);
+            });
+        }
+
+        function ordinal(n) {
+            const v = n % 100;
+            if (v >= 11 && v <= 13) return n + 'th';
+            return n + ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th');
+        }
+
+        // "333 EAST 81 STREET" -> "333 East 81st Street"
+        function prettyAddress(address) {
+            const withOrdinals = String(address || '')
+                .replace(/\b(\d+)\s+(STREET|ST|AVENUE|AVE|PLACE|PL)\b/gi,
+                    (m, num, kind) => `${ordinal(parseInt(num, 10))} ${kind}`);
+            return nameCase(withOrdinals.toUpperCase());
+        }
+
+        function formatDate(isoDate) {
+            if (!isoDate) return '';
+            const d = new Date(isoDate + 'T00:00:00');
+            if (isNaN(d)) return String(isoDate);
+            return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        }
+
+        function formatMoney(amount) {
+            const n = Number(amount);
+            if (!n) return '';
+            if (n >= 1e6) return `$${(n / 1e6).toFixed(n >= 1e7 ? 1 : 2).replace(/\.?0+$/, '')}M`;
+            return `$${Math.round(n).toLocaleString()}`;
+        }
+
+        function monthsAgo(isoDate) {
+            if (!isoDate) return Infinity;
+            const d = new Date(isoDate + 'T00:00:00');
+            if (isNaN(d)) return Infinity;
+            const now = new Date();
+            return (now.getFullYear() - d.getFullYear()) * 12 + (now.getMonth() - d.getMonth());
+        }
+
+        // Signals for one building row
+        function buildingFlags(b) {
+            if (!b) return { cat: 'none', small: false, sold: false, reno: false, viol: false };
+            const small = !!b.small_building;
+            const sold = monthsAgo(b.last_deed_recorded) <= RECENT_SALE_MONTHS;
+            const reno = Number(b.reno_permits_12m) > 0;
+            const viol = Number(b.open_violations) > 0;
+            const cat = sold ? 'sold' : reno ? 'reno' : small ? 'small' : 'other';
+            return { cat, small, sold, reno, viol };
+        }
+
+        function buildingChipsHtml(b, flags) {
+            if (!b) return '';
+            const chips = [];
+            if (flags.sold) chips.push(`<span class="bldg-chip bldg-chip-sold">Sold ${escapeHtml(formatDate(b.last_deed_recorded))}</span>`);
+            if (flags.reno) chips.push(`<span class="bldg-chip bldg-chip-reno">Renovating</span>`);
+            if (flags.small) chips.push(`<span class="bldg-chip bldg-chip-small">Small · ${escapeHtml(b.units)} units</span>`);
+            if (Number(b.open_class_c) > 0) {
+                chips.push(`<span class="bldg-chip bldg-chip-viol">${escapeHtml(b.open_class_c)} class C</span>`);
+            }
+            return chips.length ? `<div class="bldg-chips">${chips.join('')}</div>` : '';
+        }
+
+        function bldgRow(label, valueHtml) {
+            if (!valueHtml) return '';
+            return `<div class="bldg-row"><span class="bldg-row-label">${label}</span><span class="bldg-row-value">${valueHtml}</span></div>`;
+        }
+
+        // ACRIS (city deed records) search for the building's tax lot
+        function acrisUrl(bbl) {
+            const m = String(bbl || '').match(/^(\d)(\d{5})(\d{4})$/);
+            if (!m) return '';
+            return `https://a836-acris.nyc.gov/bblsearch/bblsearch.asp?borough=${m[1]}&block=${parseInt(m[2], 10)}&lot=${parseInt(m[3], 10)}`;
+        }
+
+        // Building card shown at the top of a popup
+        function buildingCardHtml(b) {
+            if (!b) return '';
+            let html = '<div class="bldg-card">';
+            html += '<div class="bldg-card-title">Building</div>';
+
+            if (b.owner_company) {
+                let owner = escapeHtml(nameCase(b.owner_company));
+                const n = Number(b.owner_buildings);
+                if (n > 1) owner += `<span class="bldg-row-note">Same owner name on ${n} buildings</span>`;
+                html += bldgRow('Owner', owner);
+            }
+            if (b.managing_agent) html += bldgRow('Agent', escapeHtml(nameCase(b.managing_agent)));
+            if (!b.owner_company && !b.managing_agent) {
+                html += '<div class="bldg-empty">No HPD registration found for this building.</div>';
+            }
+
+            // Everything else sits behind "More" to keep the popup short on phones
+            let more = '';
+            if (b.head_officer) more += bldgRow('Officer', escapeHtml(nameCase(b.head_officer)));
+            if (b.units) more += bldgRow('Units', `${escapeHtml(b.units)}${b.building_class ? ` <span class="bldg-row-note">Class ${escapeHtml(b.building_class)}</span>` : ''}`);
+            if (b.last_deed_recorded) {
+                const price = formatMoney(b.last_deed_amount);
+                let sale = escapeHtml(formatDate(b.last_deed_recorded));
+                sale += price ? ` · ${price}` : ' <span class="bldg-row-note">No price recorded (likely an internal transfer)</span>';
+                if (b.last_deed_buyers) sale += `<span class="bldg-row-note">To ${escapeHtml(nameCase(b.last_deed_buyers))}</span>`;
+                more += bldgRow('Last sale', sale);
+            } else {
+                more += bldgRow('Last sale', '<span class="bldg-row-note">None found since 2013</span>');
+            }
+            const reno = Number(b.reno_permits_12m) || 0;
+            more += bldgRow('Permits', reno > 0
+                ? `${reno} renovation ${reno === 1 ? 'permit' : 'permits'} in 12 mo<span class="bldg-row-note">Latest ${escapeHtml(formatDate(b.reno_last))}</span>`
+                : '<span class="bldg-row-note">No apartment renovation permits in 12 mo</span>');
+            const openV = Number(b.open_violations) || 0;
+            more += bldgRow('Violations', openV > 0
+                ? `${openV} open${Number(b.open_class_c) > 0 ? ` · ${escapeHtml(b.open_class_c)} class C` : ''}${b.violations_12m ? `<span class="bldg-row-note">${escapeHtml(b.violations_12m)} issued in last 12 mo</span>` : ''}`
+                : '<span class="bldg-row-note">None open</span>');
+            const deedsUrl = acrisUrl(b.bbl);
+            if (deedsUrl) {
+                more += bldgRow('Records', `<a class="bldg-link" href="${deedsUrl}" target="_blank" rel="noopener noreferrer">Deeds on ACRIS ↗</a><span class="bldg-row-note">Tax lot ${escapeHtml(b.bbl)}</span>`);
+            }
+            html += `<details class="bldg-more"><summary>More about the building</summary>${more}</details>`;
+            html += '</div>';
+            return html;
+        }
+
+        // Popup for a target building (no listing in the feeds)
+        function createTargetPopupContent(t) {
+            const address = prettyAddress(t.address);
+            const reasons = Array.isArray(t.reasons) ? t.reasons : [];
+            const mapsSearchUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address + ', New York, NY ' + (t.zip || ''))}`;
+            let html = '<div class="popup-header">';
+            html += `<a href="${mapsSearchUrl}" target="_blank" rel="noopener noreferrer" class="popup-address-header">📍 ${escapeHtml(address)}</a>`;
+            html += '<div class="address-summary">';
+            html += `<span class="bldg-chip bldg-chip-target">Target · score ${escapeHtml(t.score)} of 8</span>`;
+            html += `<span>No listing in the feeds</span>`;
+            html += '</div>';
+            if (reasons.length) {
+                html += `<div class="bldg-chips">${reasons.map(r => `<span class="bldg-chip bldg-chip-small">${escapeHtml(r)}</span>`).join('')}</div>`;
+            }
+            html += '</div>';
+            html += '<div class="popup-units-container">';
+            html += buildingCardHtml({
+                bbl: t.bbl,
+                units: t.units,
+                building_class: t.building_class,
+                owner_company: t.owner_company,
+                owner_buildings: t.owner_buildings,
+                managing_agent: t.managing_agent,
+                last_deed_recorded: t.last_deed_recorded,
+                last_deed_amount: t.last_deed_amount,
+                reno_permits_12m: t.reno_permits_12m,
+                reno_last: t.reno_last,
+                open_violations: t.open_violations,
+                open_class_c: t.open_class_c
+            }).replace('<details class="bldg-more">', '<details class="bldg-more" open>');
+            html += '</div>';
+            const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address + ', New York, NY')}&travelmode=transit`;
+            html += `<div class="popup-footer"><a href="${directionsUrl}" target="_blank" rel="noopener noreferrer" class="directions-button">🧭 Get Directions</a></div>`;
+            return html;
+        }
+
+        // Fetch building details and targets. Never throws: on any error
+        // the map just shows listings without building data.
+        async function loadBuildingData() {
+            try {
+                const [details, targets] = await Promise.all([
+                    supabaseClient.rpc('map_building_details'),
+                    supabaseClient.rpc('map_target_buildings', { p_zips: TARGET_ZIPS, p_min_score: TARGET_MIN_SCORE })
+                ]);
+
+                if (details.error) {
+                    console.warn('Building details not available:', details.error.message);
+                } else if (details.data) {
+                    buildingByAddress = new Map();
+                    details.data.forEach(row => buildingByAddress.set(normAddrKey(row.address), row));
+                    buildingDataLoaded = buildingByAddress.size > 0;
+                    console.log(`Loaded building details for ${buildingByAddress.size} addresses`);
+                }
+
+                if (targets.error) {
+                    console.warn('Target buildings not available:', targets.error.message);
+                } else if (targets.data) {
+                    targetGeoJSON = {
+                        type: 'FeatureCollection',
+                        features: targets.data
+                            .filter(t => t.latitude && t.longitude)
+                            .map(t => ({
+                                type: 'Feature',
+                                geometry: { type: 'Point', coordinates: [Number(t.longitude), Number(t.latitude)] },
+                                properties: { target: JSON.stringify(t) }
+                            }))
+                    };
+                    console.log(`Loaded ${targetGeoJSON.features.length} target buildings`);
+                }
+            } catch (error) {
+                console.warn('Building data request failed:', error);
+            }
+
+            document.querySelectorAll('.bldg-control').forEach(el => {
+                const isTargets = el.id === 'targets-control';
+                const show = isTargets ? !!(targetGeoJSON && targetGeoJSON.features.length) : buildingDataLoaded;
+                el.classList.toggle('hidden', !show);
+            });
+        }
+
+        function getBuildingFor(address) {
+            return buildingByAddress.get(normAddrKey(address)) || null;
+        }
+
+        function updateLegend() {
+            const colorBy = document.getElementById('filter-color-by').value;
+            const showTargets = document.getElementById('filter-targets').checked;
+            const title = document.getElementById('legend-title');
+            const items = document.getElementById('legend-items');
+            let rows;
+            if (colorBy === 'building') {
+                title.textContent = 'Building';
+                rows = BUILDING_CATEGORIES.map(c => ({ color: c.color, label: c.label }));
+            } else {
+                title.textContent = 'Listing Status';
+                rows = [
+                    { color: '#00E676', label: 'New Addition' },
+                    { color: '#37474F', label: 'Existing Listing' }
+                ];
+            }
+            let html = rows.map(r => `
+                <div class="legend-item">
+                    <div class="legend-color" style="background-color: ${r.color};"></div>
+                    <span>${r.label}</span>
+                </div>`).join('');
+            if (showTargets) {
+                html += `
+                <div class="legend-item">
+                    <div class="legend-ring"></div>
+                    <span>Target, no listing</span>
+                </div>`;
+            }
+            items.innerHTML = html;
+        }
+
+        function applyColorMode() {
+            const colorBy = document.getElementById('filter-color-by').value;
+            if (map.getLayer('listings-points')) {
+                map.setPaintProperty('listings-points', 'circle-color',
+                    colorBy === 'building' ? BUILDING_COLOR_EXPR : STATUS_COLOR_EXPR);
+            }
+            updateLegend();
+        }
+
+        function applyTargetsVisibility() {
+            const show = document.getElementById('filter-targets').checked;
+            if (map.getLayer('targets-points')) {
+                map.setLayoutProperty('targets-points', 'visibility', show ? 'visible' : 'none');
+            }
+            updateLegend();
+        }
+
+        // Adds the target buildings layer (hidden until the toggle is on)
+        function addTargetsLayer() {
+            if (!targetGeoJSON || !targetGeoJSON.features.length || map.getSource('targets')) return;
+            map.addSource('targets', { type: 'geojson', data: targetGeoJSON });
+            map.addLayer({
+                id: 'targets-points',
+                type: 'circle',
+                source: 'targets',
+                layout: { visibility: 'none' },
+                paint: {
+                    'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 6, 15, 11],
+                    'circle-color': 'rgba(233, 30, 99, 0.15)',
+                    'circle-stroke-width': 3,
+                    'circle-stroke-color': '#E91E63'
+                }
+            }, 'listings-points');  // keep listing pins on top
+
+            map.on('click', 'targets-points', (e) => {
+                // A listing pin on the same spot wins
+                if (map.queryRenderedFeatures(e.point, { layers: ['listings-points'] }).length) return;
+                const t = JSON.parse(e.features[0].properties.target);
+                new mapboxgl.Popup({ maxWidth: '360px', anchor: 'bottom' })
+                    .setLngLat(e.features[0].geometry.coordinates.slice())
+                    .setHTML(createTargetPopupContent(t))
+                    .addTo(map);
+            });
+            map.on('mouseenter', 'targets-points', () => { map.getCanvas().style.cursor = 'pointer'; });
+            map.on('mouseleave', 'targets-points', () => { map.getCanvas().style.cursor = ''; });
+        }
+        
+        // ============================================================
         // FILTER STATE AND FUNCTIONS
         // ============================================================
         let originalGeoJSON = null;
@@ -1678,6 +2199,7 @@
             filterBar.classList.toggle('collapsed');
             filterToggle.classList.toggle('active');
             mapElement.classList.toggle('with-filters');
+            syncFilterBarHeight();
             
             // Update toggle text
             // Mobile (bottom sheet): collapsed = ▲ (pull up), open = ▼ (push down)
@@ -1694,12 +2216,21 @@
             }
         }
         
+        // The desktop filter bar can wrap onto two rows; keep the map and the
+        // toggle tab just below it.
+        function syncFilterBarHeight() {
+            const filterBar = document.getElementById('filter-bar');
+            document.documentElement.style.setProperty('--filter-bar-height', `${filterBar.offsetHeight}px`);
+            if (typeof map !== 'undefined') setTimeout(() => map.resize(), 250);
+        }
+        
         function clearFilters() {
             document.getElementById('filter-price-min').value = '';
             document.getElementById('filter-price-max').value = '';
             document.getElementById('filter-beds').value = '';
             document.getElementById('filter-new-only').checked = false;
             document.getElementById('filter-source').value = '';
+            document.getElementById('filter-building').value = '';
             
             applyFilters();
         }
@@ -1719,9 +2250,18 @@
             const bedsFilter = document.getElementById('filter-beds').value;
             const newOnlyFilter = document.getElementById('filter-new-only').checked;
             const sourceFilter = document.getElementById('filter-source').value;
+            const buildingFilter = document.getElementById('filter-building').value;
             
-            // Filter features
-            const filteredFeatures = originalGeoJSON.features.filter(feature => {
+            // Filter features. Work on a copy so the original data keeps
+            // every unit and loosening a filter brings units back.
+            const workingFeatures = JSON.parse(JSON.stringify(originalGeoJSON.features));
+            const filteredFeatures = workingFeatures.filter(feature => {
+                // Building filter applies to the whole address
+                if (buildingFilter) {
+                    const flagKey = { small: 'bldgSmall', sold: 'bldgSold', reno: 'bldgReno', viol: 'bldgViol' }[buildingFilter];
+                    if (!feature.properties[flagKey]) return false;
+                }
+                
                 const units = feature.properties.units;
                 
                 // Filter units within each feature
@@ -1793,6 +2333,9 @@
             document.getElementById('filter-beds').addEventListener('change', applyFilters);
             document.getElementById('filter-new-only').addEventListener('change', applyFilters);
             document.getElementById('filter-source').addEventListener('change', applyFilters);
+            document.getElementById('filter-building').addEventListener('change', applyFilters);
+            document.getElementById('filter-color-by').addEventListener('change', applyColorMode);
+            document.getElementById('filter-targets').addEventListener('change', applyTargetsVisibility);
         }
         
         // Helper function to escape HTML attribute values
@@ -1825,10 +2368,13 @@
                 html += `<span class="address-summary-highlight">${newAdditionCount} new</span>`;
             }
             html += '</div>';
+            const building = getBuildingFor(address);
+            html += buildingChipsHtml(building, buildingFlags(building));
             html += '</div>'; // Close popup-header
             
             // Units container
             html += '<div class="popup-units-container">';
+            html += buildingCardHtml(building);
             
             units.forEach(unit => {
                 const isNew = unit.status === 'addition';
@@ -1943,11 +2489,15 @@
             try {
                 console.log('Starting to fetch listings...');
                 
-                // Fetch pre-formatted GeoJSON features from the view
-                const { data, error } = await supabaseClient
-                    .from('map_listings_geojson')
-                    .select('feature')
-                    .limit(1000);  // Limit to prevent timeout
+                // Fetch pre-formatted GeoJSON features from the view, and the
+                // building details alongside (optional, never throws)
+                const [{ data, error }] = await Promise.all([
+                    supabaseClient
+                        .from('map_listings_geojson')
+                        .select('feature')
+                        .limit(1000),  // Limit to prevent timeout
+                    loadBuildingData()
+                ]);
                 
                 console.log('Fetch complete. Data:', data);
                 
@@ -2009,6 +2559,9 @@
                     const hasNewAddition = group.units.some(u => u.status === 'addition');
                     const newAdditionCount = group.units.filter(u => u.status === 'addition').length;
                     
+                    // Building signals for coloring and filtering
+                    const flags = buildingFlags(getBuildingFor(group.address));
+                    
                     features.push({
                         type: 'Feature',
                         geometry: {
@@ -2020,7 +2573,12 @@
                             unitCount: group.units.length,
                             newAdditionCount: newAdditionCount,
                             status: hasNewAddition ? 'addition' : 'existing',
-                            units: group.units
+                            units: group.units,
+                            bldgCat: flags.cat,
+                            bldgSmall: flags.small,
+                            bldgSold: flags.sold,
+                            bldgReno: flags.reno,
+                            bldgViol: flags.viol
                         }
                     });
                 });
@@ -2076,17 +2634,17 @@
                                 12, 4,
                                 15, 8
                             ],
-                            'circle-color': [
-                                'match',
-                                ['get', 'status'],
-                                'addition', '#00E676',  // Green for additions
-                                '#37474F'               // Dark grey for existing
-                            ],
+                            'circle-color': STATUS_COLOR_EXPR,
                             'circle-stroke-width': 1,
                             'circle-stroke-color': '#ffffff',
                             'circle-opacity': 0.8
                         }
                     });
+                    
+                    // Target buildings (hidden until the Targets toggle is on)
+                    addTargetsLayer();
+                    applyColorMode();
+                    applyTargetsVisibility();
                     
                     // Add click handler for popups
                     map.on('click', 'listings-points', (e) => {
@@ -2198,6 +2756,8 @@
             const filterBar = document.getElementById('filter-bar');
             if (filterBar.classList.contains('collapsed')) {
                 setInitialFilterArrow();
+            } else {
+                syncFilterBarHeight();
             }
         });
         
