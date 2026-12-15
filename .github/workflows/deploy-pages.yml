@@ -31,14 +31,10 @@ jobs:
       - name: Build site folder with config.js
         env:
           MAPBOX_TOKEN: ${{ secrets.MAPBOX_TOKEN }}
-        run: |
-          if [ -z "$MAPBOX_TOKEN" ]; then
-            echo "::error::MAPBOX_TOKEN secret is not set"
-            exit 1
-          fi
-          mkdir -p _site
-          cp index.html map.html _site/
-          printf 'window.MAP_CONFIG = { mapboxToken: %s };\n' "\"$MAPBOX_TOKEN\"" > _site/config.js
+        run: ./scripts/build-site.sh
+
+      - name: Check the site folder is complete
+        run: node scripts/check-site.js _site
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

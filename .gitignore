@@ -42,3 +42,7 @@ Thumbs.db
 
 # Map config with the Mapbox key (written at deploy time)
 config.js
+
+# Node (CI checks)
+node_modules/
+_site/

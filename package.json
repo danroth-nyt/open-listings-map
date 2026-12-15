@@ -1,0 +1,17 @@
+{
+  "name": "open-listings-map",
+  "private": true,
+  "description": "Checks for the open listings map. The site itself has no build step.",
+  "scripts": {
+    "test": "node tests/map.test.js map.html",
+    "check:js": "node scripts/check-inline-js.js index.html map.html",
+    "check:site": "MAPBOX_TOKEN=pk.ci-dummy ./scripts/build-site.sh && node scripts/check-site.js _site",
+    "check": "npm run check:js && npm test && npm run check:site"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "devDependencies": {
+    "jsdom": "^24.1.3"
+  }
+}
