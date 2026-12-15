@@ -787,24 +787,6 @@
             text-decoration: none;
         }
 
-        .route-panel-actions.steps {
-            flex-direction: column;
-            gap: 4px;
-        }
-
-        .route-link-step {
-            display: flex;
-            align-items: baseline;
-            gap: 8px;
-        }
-
-        .route-link-step-label {
-            flex: 0 0 auto;
-            min-width: 82px;
-            color: #6c757d;
-            font-weight: 500;
-        }
-
         .route-stop-list {
             list-style: none;
             margin: 0;
@@ -2433,29 +2415,11 @@
         let walkingRoutesReady = Promise.resolve();  // set when loadListings starts
         let walkingRoutes = [];            // [{ id, name, color, ..., stops: [] }]
         let activeRouteId = '';
-        let walkStart = null;              // { label, address } from map_walk_start(), signed-in only
         const routePathCache = new Map();  // route id -> { geometry, meters, seconds, onStreets }
         const STOP_MINUTES = 5;            // time planned at each stop
 
-        // Where Google Maps links start from (for example home). The address
-        // lives only in Supabase (enrich.walk_start, see sql/map_walk_start.sql)
-        // and is read after sign-in, so it is never part of the public site.
-        async function loadWalkStart() {
-            try {
-                const { data, error } = await supabaseClient.rpc('map_walk_start');
-                if (error) {
-                    console.warn('Walk start not available:', error.message);
-                    return;
-                }
-                const row = (data || [])[0];
-                if (row && row.address) walkStart = { label: row.label || 'Home', address: row.address };
-            } catch (error) {
-                console.warn('Walk start request failed:', error);
-            }
-        }
-
         async function loadWalkingRoutes() {
-            await Promise.all([loadWalkingRoutesOnly(), loadWalkStart()]);
+            await loadWalkingRoutesOnly();
         }
 
         async function loadWalkingRoutesOnly() {
@@ -2666,11 +2630,9 @@
             };
         }
 
-        // Google Maps directions links. Google takes an origin, up to 9
-        // waypoints and a destination, drops waypoints for transit, and
-        // can't mix transit and walking in one link. So from the start
-        // point (home) there are two links: transit to stop 1, then the
-        // walk through the stops.
+        // One Google Maps link per walk: walking directions from stop 1
+        // through every stop. Google takes an origin, up to 9 waypoints
+        // and a destination.
         const GOOGLE_MAX_WAYPOINTS = 9;
 
         function googleStopPlace(route, st) {
@@ -2698,34 +2660,10 @@
             return googleDirUrl(places[0], places.slice(1), 'walking');
         }
 
-        // Transit directions from the start point (home) to stop 1
-        function googleTransitToFirstUrl(route, start) {
-            if (!start || !start.address || !route.stops.length) return '';
-            return googleDirUrl(start.address, [googleStopPlace(route, route.stops[0])], 'transit');
-        }
-
-        function routeLink(kind, url, text) {
-            return `<a data-link="${kind}" href="${escapeHtmlAttr(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(text)}</a>`;
-        }
-
-        // With a start point: two numbered steps, "Get there" (transit from
-        // home to stop 1) and "The walk" (stop 1 to the last stop on foot).
-        // Without one: a single link for the walk.
         function routeLinksHtml(route) {
-            const toFirst = googleTransitToFirstUrl(route, walkStart);
-            const stopsOnly = googleWalkUrl(route);
-            const last = route.stops.length;
-            if (!toFirst) {
-                return stopsOnly ? `<div class="route-panel-actions">${routeLink('walk-stops', stopsOnly, 'Walk it in Google Maps ↗')}</div>` : '';
-            }
-            const startName = walkStart.label.toLowerCase();
-            const step = (label, link) =>
-                `<div class="route-link-step"><span class="route-link-step-label">${escapeHtml(label)}</span>${link}</div>`;
-            let html = '<div class="route-panel-actions steps">';
-            html += step('1. Get there', routeLink('transit-to-first', toFirst, `Transit from ${startName} to stop 1 ↗`));
-            if (stopsOnly) html += step('2. The walk', routeLink('walk-stops', stopsOnly, `Walk stops 1 to ${last} ↗`));
-            html += '</div>';
-            return html;
+            const url = googleWalkUrl(route);
+            if (!url) return '';
+            return `<div class="route-panel-actions"><a data-link="walk-stops" href="${escapeHtmlAttr(url)}" target="_blank" rel="noopener noreferrer">Walk it in Google Maps ↗</a></div>`;
         }
 
         function renderRoutePanel(route, path) {

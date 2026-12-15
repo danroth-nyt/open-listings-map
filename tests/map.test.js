@@ -57,7 +57,7 @@ routeRows.push(L(2, '10 E 63rd St', '10065', 40.765, -73.970), L(1, '20 E 91st S
 
 function run(rpcFails, opts = {}) {
   return new Promise(resolve => {
-    const state = { sources: {}, layers: {}, handlers: [], popups: [], paint: {}, layout: {}, pageErrors: [] };
+    const state = { sources: {}, layers: {}, handlers: [], popups: [], paint: {}, layout: {}, pageErrors: [], rpcCalls: [] };
     const dom = new JSDOM(html, {
       runScripts: 'dangerously', pretendToBeVisual: true,
       beforeParse(window) {
@@ -101,6 +101,7 @@ function run(rpcFails, opts = {}) {
                   getUser: async () => ({ data: { user: { id: 'u1' } } }), onAuthStateChange() {}, signOut: async () => ({}) },
           from: (t) => ({ select: () => t === 'map_listings_geojson' ? q(listings) : q([]) }),
           rpc: async (name, args) => {
+            state.rpcCalls.push(name);
             if (rpcFails) return { data: null, error: { message: 'Could not find the function' } };
             if (name === 'map_building_details') return { data: details, error: null };
             if (name === 'map_target_buildings') { state.rpcArgs = args; return { data: targets, error: null }; }
@@ -224,24 +225,18 @@ function noPageErrors(state, label) {
   assert.equal(gl.searchParams.get('waypoints'), '100 E 81st St, New York, NY 10028|150 E 81st St, New York, NY 10028');
   assert.equal(gl.searchParams.get('travelmode'), 'walking');
   assert.equal(gl.searchParams.get('destination'), '150-156 E 84th St, New York, NY 10028');
-  // from home: no walk-the-whole-way link, two numbered steps instead
-  assert(!link('walk-from-start'), 'no walk-from-home link');
-  assert.equal(panel.querySelectorAll('.route-panel-actions a').length, 2);
-  const tl = link('transit-to-first');
-  assert.equal(tl.origin + tl.pathname, 'https://www.google.com/maps/dir/');
-  assert.equal(tl.searchParams.get('origin'), '1 Example Pl, Testville, NY');
-  assert.equal(tl.searchParams.get('destination'), '110 E 83rd St, New York, NY 10028');
-  assert.equal(tl.searchParams.get('travelmode'), 'transit');
-  assert(!tl.searchParams.has('waypoints'), 'no waypoints on transit');
-  const steps = Array.from(panel.querySelectorAll('.route-link-step')).map(el => el.textContent);
-  assert.deepEqual(steps, ['1. Get thereTransit from home to stop 1 ↗', '2. The walkWalk stops 1 to 4 ↗']);
-  assert(!ptxt.includes('Walk it from home') && !ptxt.includes('Walk the stops only'), ptxt);
-  // Google takes 9 waypoints: 11 stops fit, 12 don't (the transit link stays)
+  assert.equal(gl.origin + gl.pathname, 'https://www.google.com/maps/dir/');
+  // one Google Maps link only, and nothing from the saved start point
+  const actions = panel.querySelectorAll('.route-panel-actions a');
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].textContent, 'Walk it in Google Maps ↗');
+  assert(!ptxt.includes('from home') && !ptxt.includes('Transit'), ptxt);
+  assert(!panel.innerHTML.includes('Example Pl'), 'start address not used');
+  assert(!state.rpcCalls.includes('map_walk_start'), 'start point not read');
+  // Google takes 9 waypoints: 11 stops fit, 12 don't
   const manyStops = n => ({ zip: '10028', stops: Array.from({ length: n }, (_, i) => ({ label: `${i + 1} E 81st St` })) });
   assert(w.googleWalkUrl(manyStops(11)), '11 stops fit');
   assert.equal(w.googleWalkUrl(manyStops(12)), '');
-  assert(w.googleTransitToFirstUrl(manyStops(12), { address: 'x' }));
-  assert.equal(w.googleTransitToFirstUrl(manyStops(3), null), '');
   assert(d.querySelectorAll('#legend-items .legend-route').length === 2, 'legend rows');
   assert(state.fit, 'fit to route');
   // click a stop in the list
@@ -286,8 +281,7 @@ function noPageErrors(state, label) {
   const lw = link('walk-stops');
   assert.equal(lw.searchParams.get('origin'), '20 E 91st St, New York, NY 10128');
   assert.equal(lw.searchParams.get('destination'), '10 E 63rd St, New York, NY 10065');
-  assert.equal(link('transit-to-first').searchParams.get('destination'), '20 E 91st St, New York, NY 10128');
-  assert(panel.textContent.includes('Walk stops 1 to 2'));
+  assert.equal(panel.querySelectorAll('.route-panel-actions a').length, 1);
   // and off again
   rs.value = ''; rs.dispatchEvent(new w.Event('change'));
   await new Promise(r => setTimeout(r, 20));
