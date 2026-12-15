@@ -1,0 +1,109 @@
+name: CI
+
+# Checks every pull request (and every push to main) before it reaches the
+# live map. Nothing here needs repository secrets: the Pages build check
+# uses a dummy Mapbox key and the map tests use fake data.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  map:
+    name: Map checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install test tools
+        run: npm ci
+
+      - name: JavaScript syntax in index.html and map.html
+        run: npm run check:js
+
+      - name: Map logic tests (fake Mapbox and Supabase)
+        run: npm test
+
+      - name: Pages build check (dummy Mapbox key)
+        run: npm run check:site
+
+  python:
+    name: Geocode script checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install the script's dependencies and ruff
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt ruff
+
+      - name: Compile
+        run: python -m py_compile geocode_listings.py
+
+      - name: Lint for real errors (undefined names, unused imports, syntax)
+        run: ruff check --select E9,F63,F7,F82,F401,F841 --output-format=github .
+
+  workflows:
+    name: Workflow files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.7 -color
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Keep key files out of git
+        run: |
+          set -u
+          bad=0
+          tracked=$(git ls-files | grep -E '(^|/)(config\.js|\.env(\..+)?|_site/.*)$' | grep -v -E '\.env\.example$' || true)
+          if [ -n "$tracked" ]; then
+            echo "::error::These files hold keys or build output and must not be committed:"
+            echo "$tracked"
+            bad=1
+          fi
+          # Mapbox secret tokens (sk.) and Supabase secret keys never belong in a public repo.
+          # The Supabase publishable key in the pages is meant to be public.
+          if git grep -n -I -E 'sk\.eyJ[A-Za-z0-9_-]{20,}|sb_secret_[A-Za-z0-9_-]{10,}' -- . ':!.github/workflows/ci.yml'; then
+            echo "::error::A Mapbox secret token or Supabase secret key is in the code"
+            bad=1
+          fi
+          exit "$bad"
+
+      - name: gitleaks (commits in this push or pull request)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: false

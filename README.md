@@ -551,13 +551,34 @@ View workflow runs:
 3. Select **Geocode Listings** workflow
 4. View run history, logs, and manually trigger runs
 
+### Workflows
+
+| Workflow | When it runs | What it does |
+|---|---|---|
+| **CI** (`ci.yml`) | Every pull request and push to `main` | Map logic tests, JavaScript syntax check, Pages build check, geocode script lint, workflow lint, secret scan |
+| **Deploy map to Pages** (`deploy-pages.yml`) | Push to `main` | Builds `_site` with `config.js` from the `MAPBOX_TOKEN` secret and publishes it |
+| **Geocode Listings** (`geocode-listings.yml`) | Daily 23:20 UTC | Geocodes new addresses into `public.locations_cache` |
+| **Keep scheduled jobs on** (`keepalive.yml`) | 1st of each month | Re-enables the scheduled workflows so GitHub doesn't switch them off after 60 days without commits |
+
+CI needs no secrets: the map tests use fake Mapbox and Supabase objects and made-up data, and the build check uses a dummy key. Keep real listing data and keys out of `tests/`.
+
+### Running the checks locally
+
+```bash
+npm ci          # installs jsdom for the tests
+npm run check   # JS syntax, map logic tests, Pages build check
+```
+
 ## File Structure
 
 ```
 open-listings-map/
 ├── .github/
 │   └── workflows/
-│       └── geocode-listings.yml       # Automated daily geocoding
+│       ├── ci.yml                     # Checks on every pull request
+│       ├── deploy-pages.yml           # Publishes the map to GitHub Pages
+│       ├── geocode-listings.yml       # Automated daily geocoding
+│       └── keepalive.yml              # Keeps scheduled workflows switched on
 ├── docs/                              # Documentation
 │   ├── IMPLEMENTATION_SUMMARY.md      # Quick reference guide
 │   ├── SUPABASE_SETUP_GUIDE.md        # Manual setup instructions
@@ -565,9 +586,13 @@ open-listings-map/
 ├── sql/                               # Database scripts
 │   ├── supabase_security_policies.sql # RLS policies for database security
 │   └── user_visited_units.sql         # Visited units tracking table & policies
+├── scripts/                           # Pages build and CI check scripts
+├── tests/
+│   └── map.test.js                    # Map logic tests (jsdom, fake data)
 ├── geocode_listings.py                # Python geocoding script
 ├── index.html                         # Login page with Supabase Auth
 ├── map.html                           # Protected interactive Mapbox map
+├── package.json                       # Test tools for CI (no build step)
 ├── requirements.txt                   # Python dependencies
 └── README.md                          # This file
 ```
