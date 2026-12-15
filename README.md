@@ -119,6 +119,13 @@ See [`docs/SUPABASE_SETUP_GUIDE.md`](docs/SUPABASE_SETUP_GUIDE.md) for detailed 
   - "Building" filter and a "Color" switch that colors pins by those signals
   - "Targets" toggle shows small owner-held buildings in 10028 and 10128 with no open listing, scored by recent sale, renovation, small owner and size
   - If the SQL hasn't been run, these controls stay hidden and the map works as before
+- **Walking Routes** (needs `sql/map_walking_routes.sql`):
+  - The database builds each route itself every time the map loads: it picks the open listings that have waited longest plus the best-scoring target buildings in the route's zip, groups buildings sold together in one deal, and puts the stops in walking order
+  - "Walk" picker in the filter bar draws a route: a street-following walking path (Mapbox walking directions) with numbered stops in order
+  - Filled stops are buildings with open units to preview; white stops are target buildings with nothing listed, to introduce yourself at
+  - A stop list shows the distance, walking time, time with stops, and a "Walk it in Google Maps" link with every stop as a waypoint
+  - Each stop's popup has a short "why this stop" note, the units open there right now, and the building card
+  - Open the map straight on a route with `map.html?route=<route_id>`
 - **Modern UI/UX**:
   - Beautiful serif typography (DM Serif Display + Source Sans 3)
   - Smooth animations and transitions
@@ -314,6 +321,10 @@ Run [`sql/map_building_details.sql`](sql/map_building_details.sql) in the Supaba
 - `map_target_buildings(p_zips, p_min_score)`: scored target buildings with no open listing
 
 The `enrich` schema stays private; only these two functions are callable, and only by the `authenticated` role. To undo, drop both functions (see the file's header).
+
+#### Set Up Walking Routes (Optional)
+
+Run [`sql/map_walking_routes.sql`](sql/map_walking_routes.sql) in the Supabase SQL Editor. It adds one settings table in the private `enrich` schema (`walk_routes`, one row per route: name, zip, color, how many stops and listings, the lowest target score), two helper functions (`enrich.walk_label`, `enrich.walk_order`) and one read-only function for signed-in users, `map_walking_routes()`. That function picks, orders and describes the stops from the newest listings and city data on every call, so nothing is hand-entered. It starts with one route, for 10028. To add a neighborhood, insert another row in `enrich.walk_routes`; to hide one, set `active` to false. To undo, drop the function, the two helpers and the table (see the file's header).
 
 #### Create User Accounts
 

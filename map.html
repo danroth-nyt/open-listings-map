@@ -708,6 +708,199 @@
             }
         }
 
+
+        /* ============================================================
+           WALKING ROUTE (numbered stops, walking path, stop list)
+           Forced light theme, like the popups
+           ============================================================ */
+        .route-panel {
+            position: absolute;
+            left: 10px;
+            bottom: 30px;
+            width: 300px;
+            max-height: 55vh;
+            display: flex;
+            flex-direction: column;
+            background: #ffffff;
+            color: #212529;
+            border-radius: var(--radius-md);
+            box-shadow: var(--shadow-md);
+            z-index: 2;
+            font-size: 12px;
+            overflow: hidden;
+        }
+
+        .route-panel.hidden {
+            display: none;
+        }
+
+        .route-panel-head {
+            padding: 12px 14px 10px;
+            border-bottom: 1px solid #e9ecef;
+            flex-shrink: 0;
+        }
+
+        .route-panel-title {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            font-family: var(--font-serif);
+            font-size: 16px;
+        }
+
+        .route-panel-toggle {
+            border: 1px solid #dee2e6;
+            background: #f8f9fa;
+            border-radius: 999px;
+            padding: 3px 10px;
+            font-size: 11px;
+            font-weight: 600;
+            color: #495057;
+            cursor: pointer;
+            font-family: var(--font-sans);
+            white-space: nowrap;
+        }
+
+        .route-panel-meta {
+            margin-top: 4px;
+            color: #495057;
+            font-weight: 600;
+        }
+
+        .route-panel-note {
+            margin-top: 4px;
+            color: #6c757d;
+            line-height: 1.4;
+        }
+
+        .route-panel-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 8px;
+        }
+
+        .route-panel-actions a {
+            color: #00796B;
+            font-weight: 600;
+            text-decoration: none;
+        }
+
+        .route-stop-list {
+            list-style: none;
+            margin: 0;
+            padding: 4px 0;
+            overflow-y: auto;
+        }
+
+        .route-panel.collapsed .route-stop-list,
+        .route-panel.collapsed .route-panel-note,
+        .route-panel.collapsed .route-panel-actions {
+            display: none;
+        }
+
+        .route-stop-list li {
+            display: grid;
+            grid-template-columns: 26px 1fr;
+            gap: 8px;
+            align-items: start;
+            padding: 7px 14px;
+            cursor: pointer;
+        }
+
+        .route-stop-list li:hover {
+            background: #f8f9fa;
+        }
+
+        .route-stop-list li.route-endpoint {
+            cursor: default;
+            color: #6c757d;
+        }
+
+        .route-stop-list li.route-endpoint:hover {
+            background: transparent;
+        }
+
+        .route-num {
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 11px;
+            font-weight: 700;
+            border: 2px solid var(--route-color, #E65100);
+            box-sizing: border-box;
+        }
+
+        .route-num.listing {
+            background: var(--route-color, #E65100);
+            color: #ffffff;
+        }
+
+        .route-num.target {
+            background: #ffffff;
+            color: var(--route-color, #E65100);
+        }
+
+        .route-num.endpoint {
+            border-color: #adb5bd;
+            color: #6c757d;
+            font-size: 12px;
+        }
+
+        .route-stop-label {
+            font-weight: 600;
+            color: #212529;
+        }
+
+        .route-stop-kind {
+            display: block;
+            color: #6c757d;
+            font-weight: 400;
+        }
+
+        .route-why {
+            margin-top: 8px;
+            line-height: 1.45;
+            color: #343a40;
+        }
+
+        .route-units {
+            margin-top: 6px;
+            color: #495057;
+            line-height: 1.45;
+        }
+
+        .legend-route {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            margin-right: 8px;
+            box-sizing: border-box;
+            border: 3px solid #E65100;
+        }
+
+        @media (max-width: 767px) {
+            .route-panel {
+                left: 10px;
+                right: auto;
+                bottom: 70px;
+                width: min(280px, calc(100vw - 150px));
+                max-height: 45vh;
+            }
+
+            .route-stop-list li {
+                padding: 9px 12px;
+            }
+
+            .route-panel-toggle {
+                padding: 6px 12px;
+            }
+        }
+
         /* Filter Bar Styles */
         .filter-bar {
             position: absolute;
@@ -1463,6 +1656,13 @@
                 </label>
             </div>
             
+            <div class="filter-group bldg-control hidden" id="route-control">
+                <label class="filter-label" for="filter-route">Walk:</label>
+                <select id="filter-route" class="filter-select">
+                    <option value="">Off</option>
+                </select>
+            </div>
+            
             <div class="filter-results-count" id="filter-results-count">
                 0 listings
             </div>
@@ -1474,6 +1674,7 @@
     </div>
     
     <div id="map"></div>
+    <div id="route-panel" class="route-panel hidden" aria-live="polite"></div>
     <div id="loading" class="loading">
         <div class="loading-spinner"></div>
         <span>Loading listings...</span>
@@ -2128,6 +2329,19 @@
                     <div class="legend-color" style="background-color: ${r.color};"></div>
                     <span>${r.label}</span>
                 </div>`).join('');
+            const activeRoute = getActiveRoute();
+            if (activeRoute) {
+                const c = escapeHtmlAttr(activeRoute.color);
+                html += `
+                <div class="legend-item">
+                    <div class="legend-route" style="border-color:${c};background:${c};"></div>
+                    <span>Walk stop: listing</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-route" style="border-color:${c};background:#ffffff;"></div>
+                    <span>Walk stop: target</span>
+                </div>`;
+            }
             if (showTargets) {
                 html += `
                 <div class="legend-item">
@@ -2175,6 +2389,7 @@
             map.on('click', 'targets-points', (e) => {
                 // A listing pin on the same spot wins
                 if (map.queryRenderedFeatures(e.point, { layers: ['listings-points'] }).length) return;
+                if (routeStopAt(e.point)) return;
                 const t = JSON.parse(e.features[0].properties.target);
                 new mapboxgl.Popup({ maxWidth: '360px', anchor: 'bottom' })
                     .setLngLat(e.features[0].geometry.coordinates.slice())
@@ -2185,6 +2400,386 @@
             map.on('mouseleave', 'targets-points', () => { map.getCanvas().style.cursor = ''; });
         }
         
+
+        // ============================================================
+        // WALKING ROUTES from public.map_walking_routes() (signed-in
+        // only, see sql/map_walking_routes.sql): numbered stops in
+        // walking order that mix open listings to preview with target
+        // buildings to introduce yourself at. The path follows streets
+        // using Mapbox walking directions; if that request fails the
+        // stops are joined with straight lines instead.
+        // ============================================================
+        let walkingRoutesReady = Promise.resolve();  // set when loadListings starts
+        let walkingRoutes = [];            // [{ id, name, color, ..., stops: [] }]
+        let activeRouteId = '';
+        const routePathCache = new Map();  // route id -> { geometry, meters, seconds, onStreets }
+        const STOP_MINUTES = 5;            // time planned at each stop
+
+        async function loadWalkingRoutes() {
+            try {
+                const { data, error } = await supabaseClient.rpc('map_walking_routes');
+                if (error) {
+                    console.warn('Walking routes not available:', error.message);
+                    return;
+                }
+                const byId = new Map();
+                (data || []).forEach(row => {
+                    if (!row.latitude || !row.longitude) return;
+                    if (!byId.has(row.route_id)) {
+                        byId.set(row.route_id, {
+                            id: row.route_id,
+                            name: row.route_name,
+                            zip: row.zip,
+                            color: row.color || '#E65100',
+                            startNote: row.start_note,
+                            endNote: row.end_note,
+                            summary: row.summary,
+                            stops: []
+                        });
+                    }
+                    byId.get(row.route_id).stops.push(row);
+                });
+                walkingRoutes = Array.from(byId.values());
+                walkingRoutes.forEach(r => r.stops.sort((a, b) => a.stop_no - b.stop_no));
+                console.log(`Loaded ${walkingRoutes.length} walking routes`);
+            } catch (error) {
+                console.warn('Walking routes request failed:', error);
+            }
+        }
+
+        function setupRouteControl() {
+            const control = document.getElementById('route-control');
+            const select = document.getElementById('filter-route');
+            if (!walkingRoutes.length) {
+                control.classList.add('hidden');
+                return;
+            }
+            select.innerHTML = '<option value="">Off</option>' + walkingRoutes
+                .map(r => `<option value="${escapeHtmlAttr(r.id)}">${escapeHtml(r.name)}</option>`).join('');
+            control.classList.remove('hidden');
+            // Open the map straight on a route with ?route=<id>
+            const wanted = new URLSearchParams(window.location.search).get('route');
+            if (wanted && walkingRoutes.some(r => r.id === wanted)) {
+                select.value = wanted;
+                showWalkingRoute(wanted);
+            }
+        }
+
+        function getActiveRoute() {
+            return walkingRoutes.find(r => r.id === activeRouteId) || null;
+        }
+
+        function stopKindText(stop) {
+            if (stop.kind === 'listing') {
+                const n = Number(stop.open_units) || 0;
+                return n > 0 ? `Listing · ${n} open ${n === 1 ? 'unit' : 'units'}` : 'Listing · nothing open right now';
+            }
+            return 'Target · introduce yourself';
+        }
+
+        function routeStopsGeoJSON(route) {
+            return {
+                type: 'FeatureCollection',
+                features: route.stops.map(st => ({
+                    type: 'Feature',
+                    geometry: { type: 'Point', coordinates: [Number(st.longitude), Number(st.latitude)] },
+                    properties: { stopNo: st.stop_no, kind: st.kind, label: st.label }
+                }))
+            };
+        }
+
+        function straightLine(route) {
+            return {
+                type: 'LineString',
+                coordinates: route.stops.map(st => [Number(st.longitude), Number(st.latitude)])
+            };
+        }
+
+        // Rough length of a line in meters (good enough for a fallback)
+        function lineMeters(coords) {
+            let m = 0;
+            for (let i = 1; i < coords.length; i++) {
+                const [lng1, lat1] = coords[i - 1];
+                const [lng2, lat2] = coords[i];
+                const x = (lng2 - lng1) * Math.cos((lat1 + lat2) * Math.PI / 360) * 111320;
+                const y = (lat2 - lat1) * 110540;
+                m += Math.sqrt(x * x + y * y);
+            }
+            return m;
+        }
+
+        // Street-following walking path from Mapbox Directions (25 points max)
+        async function fetchWalkingPath(route) {
+            if (routePathCache.has(route.id)) return routePathCache.get(route.id);
+            const fallbackGeom = straightLine(route);
+            let result = {
+                geometry: fallbackGeom,
+                // Straight lines undercount city blocks; pad by 30%
+                meters: lineMeters(fallbackGeom.coordinates) * 1.3,
+                seconds: null,
+                onStreets: false
+            };
+            try {
+                if (route.stops.length >= 2 && route.stops.length <= 25 && MAPBOX_TOKEN) {
+                    const coords = route.stops.map(st => `${Number(st.longitude).toFixed(6)},${Number(st.latitude).toFixed(6)}`).join(';');
+                    const url = `https://api.mapbox.com/directions/v5/mapbox/walking/${coords}` +
+                        `?geometries=geojson&overview=full&access_token=${encodeURIComponent(MAPBOX_TOKEN)}`;
+                    const resp = await fetch(url);
+                    const json = await resp.json();
+                    if (resp.ok && json.routes && json.routes.length) {
+                        const best = json.routes[0];
+                        result = { geometry: best.geometry, meters: best.distance, seconds: best.duration, onStreets: true };
+                    } else {
+                        console.warn('Walking directions not available:', json && json.message);
+                    }
+                }
+            } catch (error) {
+                console.warn('Walking directions request failed:', error);
+            }
+            routePathCache.set(route.id, result);
+            return result;
+        }
+
+        function removeRouteLayers() {
+            ['route-stops-label', 'route-stops-circle', 'route-line', 'route-line-casing'].forEach(id => {
+                if (map.getLayer(id)) map.removeLayer(id);
+            });
+            ['route-stops', 'route-line'].forEach(id => {
+                if (map.getSource(id)) map.removeSource(id);
+            });
+        }
+
+        function addRouteLayers(route, path) {
+            removeRouteLayers();
+            map.addSource('route-line', { type: 'geojson', data: { type: 'Feature', geometry: path.geometry, properties: {} } });
+            map.addSource('route-stops', { type: 'geojson', data: routeStopsGeoJSON(route) });
+            map.addLayer({
+                id: 'route-line-casing',
+                type: 'line',
+                source: 'route-line',
+                layout: { 'line-join': 'round', 'line-cap': 'round' },
+                paint: { 'line-color': '#ffffff', 'line-width': 8, 'line-opacity': 0.9 }
+            });
+            map.addLayer({
+                id: 'route-line',
+                type: 'line',
+                source: 'route-line',
+                layout: { 'line-join': 'round', 'line-cap': 'round' },
+                paint: path.onStreets
+                    ? { 'line-color': route.color, 'line-width': 4 }
+                    : { 'line-color': route.color, 'line-width': 3, 'line-dasharray': [2, 2] }
+            });
+            // Listing stops are filled, target stops are white with a ring
+            map.addLayer({
+                id: 'route-stops-circle',
+                type: 'circle',
+                source: 'route-stops',
+                paint: {
+                    'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 9, 16, 13],
+                    'circle-color': ['match', ['get', 'kind'], 'listing', route.color, '#ffffff'],
+                    'circle-stroke-width': 3,
+                    'circle-stroke-color': route.color
+                }
+            });
+            map.addLayer({
+                id: 'route-stops-label',
+                type: 'symbol',
+                source: 'route-stops',
+                layout: {
+                    'text-field': ['to-string', ['get', 'stopNo']],
+                    'text-font': ['DIN Pro Bold', 'Arial Unicode MS Bold'],
+                    'text-size': ['interpolate', ['linear'], ['zoom'], 12, 10, 16, 13],
+                    'text-allow-overlap': true,
+                    'text-ignore-placement': true
+                },
+                paint: {
+                    'text-color': ['match', ['get', 'kind'], 'listing', '#ffffff', route.color]
+                }
+            });
+        }
+
+        function formatWalk(path, stopCount) {
+            const miles = path.meters / 1609.34;
+            const walkMin = path.seconds ? path.seconds / 60 : (path.meters / 80);  // ~80 m a minute
+            const totalMin = walkMin + stopCount * STOP_MINUTES;
+            const round5 = n => Math.max(5, Math.round(n / 5) * 5);
+            const approx = path.onStreets ? '' : 'about ';
+            return {
+                text: `${approx}${miles.toFixed(1)} mi · ${round5(walkMin)} min walking · about ${round5(totalMin)} min with ${STOP_MINUTES}-min stops`,
+                note: path.onStreets ? '' : 'Street directions didn’t load, so the line is straight between stops and the distance is an estimate.'
+            };
+        }
+
+        // Google Maps walking directions through every stop (origin, up to
+        // 9 waypoints, destination), for use on foot
+        function googleWalkUrl(route) {
+            const place = st => `${st.label}, New York, NY ${route.zip || ''}`.trim();
+            const stops = route.stops;
+            if (stops.length < 2 || stops.length > 11) return '';
+            const params = new URLSearchParams({
+                api: '1',
+                origin: place(stops[0]),
+                destination: place(stops[stops.length - 1]),
+                travelmode: 'walking'
+            });
+            const mid = stops.slice(1, -1).map(place);
+            if (mid.length) params.set('waypoints', mid.join('|'));
+            return `https://www.google.com/maps/dir/?${params.toString()}`;
+        }
+
+        function renderRoutePanel(route, path) {
+            const panel = document.getElementById('route-panel');
+            if (!route) {
+                panel.classList.add('hidden');
+                panel.innerHTML = '';
+                return;
+            }
+            const listings = route.stops.filter(s => s.kind === 'listing').length;
+            const targets = route.stops.length - listings;
+            const walk = path ? formatWalk(path, route.stops.length) : { text: 'Working out the walking path…', note: '' };
+            const gUrl = googleWalkUrl(route);
+            const collapsed = panel.classList.contains('collapsed') || (!panel.dataset.touched && window.innerWidth < 768);
+            let html = `<div class="route-panel-head" style="--route-color:${escapeHtmlAttr(route.color)}">`;
+            html += `<div class="route-panel-title"><span>${escapeHtml(route.name)}</span>`;
+            html += `<button type="button" class="route-panel-toggle" id="route-panel-toggle">${collapsed ? 'Show stops' : 'Hide stops'}</button></div>`;
+            html += `<div class="route-panel-meta">${route.stops.length} stops · ${listings} ${listings === 1 ? 'listing' : 'listings'} · ${targets} ${targets === 1 ? 'target' : 'targets'}</div>`;
+            html += `<div class="route-panel-meta" style="font-weight:400">${escapeHtml(walk.text)}</div>`;
+            if (walk.note) html += `<div class="route-panel-note">${escapeHtml(walk.note)}</div>`;
+            if (route.summary) html += `<div class="route-panel-note">${escapeHtml(route.summary)}</div>`;
+            if (gUrl) html += `<div class="route-panel-actions"><a href="${escapeHtmlAttr(gUrl)}" target="_blank" rel="noopener noreferrer">Walk it in Google Maps ↗</a></div>`;
+            html += '</div>';
+            html += `<ol class="route-stop-list" style="--route-color:${escapeHtmlAttr(route.color)}">`;
+            if (route.startNote) {
+                html += `<li class="route-endpoint"><span class="route-num endpoint">•</span><span>${escapeHtml(route.startNote)}</span></li>`;
+            }
+            route.stops.forEach(st => {
+                html += `<li data-stop="${escapeHtmlAttr(st.stop_no)}"><span class="route-num ${st.kind === 'listing' ? 'listing' : 'target'}">${escapeHtml(st.stop_no)}</span>`;
+                html += `<span><span class="route-stop-label">${escapeHtml(st.label)}</span><span class="route-stop-kind">${escapeHtml(stopKindText(st))}</span></span></li>`;
+            });
+            if (route.endNote) {
+                html += `<li class="route-endpoint"><span class="route-num endpoint">•</span><span>${escapeHtml(route.endNote)}</span></li>`;
+            }
+            html += '</ol>';
+            panel.innerHTML = html;
+            panel.classList.toggle('collapsed', collapsed);
+            panel.classList.remove('hidden');
+
+            document.getElementById('route-panel-toggle').addEventListener('click', () => {
+                panel.dataset.touched = '1';
+                const nowCollapsed = !panel.classList.contains('collapsed');
+                panel.classList.toggle('collapsed', nowCollapsed);
+                document.getElementById('route-panel-toggle').textContent = nowCollapsed ? 'Show stops' : 'Hide stops';
+            });
+            panel.querySelectorAll('li[data-stop]').forEach(li => {
+                li.addEventListener('click', () => openRouteStop(Number(li.dataset.stop), true));
+            });
+        }
+
+        function createRouteStopPopupContent(route, st) {
+            const address = st.label;
+            const mapsSearchUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address + ', New York, NY ' + (route.zip || ''))}`;
+            let html = `<div class="popup-header" style="--route-color:${escapeHtmlAttr(route.color)}">`;
+            html += `<a href="${mapsSearchUrl}" target="_blank" rel="noopener noreferrer" class="popup-address-header">📍 ${escapeHtml(address)}</a>`;
+            html += '<div class="address-summary">';
+            html += `<span class="route-num ${st.kind === 'listing' ? 'listing' : 'target'}">${escapeHtml(st.stop_no)}</span>`;
+            html += `<span>Stop ${escapeHtml(st.stop_no)} of ${route.stops.length} · ${escapeHtml(stopKindText(st))}</span>`;
+            html += '</div>';
+            html += `<div class="route-why">${escapeHtml(st.why)}</div>`;
+            if (st.kind === 'listing') {
+                html += st.open_units_summary
+                    ? `<div class="route-units"><strong>Open now:</strong> ${escapeHtml(st.open_units_summary)}</div>`
+                    : '<div class="route-units">No unit here in the newest BLDG or Solil file.</div>';
+            }
+            html += '</div>';
+            html += '<div class="popup-units-container">';
+            html += buildingCardHtml({
+                bbl: st.bbl,
+                units: st.units,
+                building_class: st.building_class,
+                owner_company: st.owner_company,
+                owner_buildings: st.owner_buildings,
+                managing_agent: st.managing_agent,
+                last_deed_recorded: st.last_deed_recorded,
+                last_deed_amount: st.last_deed_amount,
+                last_deed_buyers: st.last_deed_buyers,
+                reno_permits_12m: st.reno_permits_12m,
+                reno_last: st.reno_last,
+                open_violations: st.open_violations,
+                open_class_c: st.open_class_c
+            });
+            html += '</div>';
+            const next = route.stops.find(s => s.stop_no === st.stop_no + 1);
+            const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(address + ', New York, NY')}&travelmode=walking`;
+            html += '<div class="popup-footer">';
+            html += `<a href="${directionsUrl}" target="_blank" rel="noopener noreferrer" class="directions-button">🚶 Walk here</a>`;
+            if (next) html += `<div class="route-units" style="margin-top:8px">Next: ${escapeHtml(next.stop_no)}. ${escapeHtml(next.label)}</div>`;
+            html += '</div>';
+            return html;
+        }
+
+        let routePopup = null;
+        function openRouteStop(stopNo, fly) {
+            const route = getActiveRoute();
+            if (!route) return;
+            const st = route.stops.find(s => s.stop_no === stopNo);
+            if (!st) return;
+            const lngLat = [Number(st.longitude), Number(st.latitude)];
+            if (routePopup) routePopup.remove();
+            routePopup = new mapboxgl.Popup({ maxWidth: '360px', anchor: 'bottom' })
+                .setLngLat(lngLat)
+                .setHTML(createRouteStopPopupContent(route, st))
+                .addTo(map);
+            if (fly) map.easeTo({ center: lngLat, zoom: Math.max(map.getZoom(), 16) });
+        }
+
+        function routeStopAt(point) {
+            return map.getLayer('route-stops-circle') &&
+                map.queryRenderedFeatures(point, { layers: ['route-stops-circle'] }).length > 0;
+        }
+
+        let routeHandlersAdded = false;
+        function addRouteHandlers() {
+            if (routeHandlersAdded) return;
+            routeHandlersAdded = true;
+            map.on('click', 'route-stops-circle', (e) => {
+                openRouteStop(Number(e.features[0].properties.stopNo), false);
+            });
+            map.on('mouseenter', 'route-stops-circle', () => { map.getCanvas().style.cursor = 'pointer'; });
+            map.on('mouseleave', 'route-stops-circle', () => { map.getCanvas().style.cursor = ''; });
+            // Switching light/dark mode replaces the style and drops the layers
+            map.on('style.load', () => {
+                const route = getActiveRoute();
+                const path = route && routePathCache.get(route.id);
+                if (route && path) addRouteLayers(route, path);
+            });
+        }
+
+        async function showWalkingRoute(routeId) {
+            activeRouteId = routeId || '';
+            if (routePopup) { routePopup.remove(); routePopup = null; }
+            const route = getActiveRoute();
+            if (!route) {
+                removeRouteLayers();
+                renderRoutePanel(null);
+                updateLegend();
+                return;
+            }
+            renderRoutePanel(route, null);
+            const path = await fetchWalkingPath(route);
+            if (activeRouteId !== route.id) return;  // changed while loading
+            addRouteHandlers();
+            addRouteLayers(route, path);
+            renderRoutePanel(route, path);
+            updateLegend();
+            const bounds = new mapboxgl.LngLatBounds();
+            route.stops.forEach(st => bounds.extend([Number(st.longitude), Number(st.latitude)]));
+            const narrow = window.innerWidth < 768;
+            map.fitBounds(bounds, {
+                padding: narrow ? { top: 40, bottom: 140, left: 30, right: 30 } : { top: 80, bottom: 60, left: 340, right: 80 },
+                maxZoom: 16
+            });
+        }
+
         // ============================================================
         // FILTER STATE AND FUNCTIONS
         // ============================================================
@@ -2336,6 +2931,7 @@
             document.getElementById('filter-building').addEventListener('change', applyFilters);
             document.getElementById('filter-color-by').addEventListener('change', applyColorMode);
             document.getElementById('filter-targets').addEventListener('change', applyTargetsVisibility);
+            document.getElementById('filter-route').addEventListener('change', (e) => showWalkingRoute(e.target.value));
         }
         
         // Helper function to escape HTML attribute values
@@ -2489,6 +3085,10 @@
             try {
                 console.log('Starting to fetch listings...');
                 
+                // Walking routes are built in the database and take a few
+                // seconds, so the map does not wait for them (never throws)
+                walkingRoutesReady = loadWalkingRoutes();
+
                 // Fetch pre-formatted GeoJSON features from the view, and the
                 // building details alongside (optional, never throws)
                 const [{ data, error }] = await Promise.all([
@@ -2645,9 +3245,11 @@
                     addTargetsLayer();
                     applyColorMode();
                     applyTargetsVisibility();
+                    walkingRoutesReady.then(setupRouteControl);
                     
                     // Add click handler for popups
                     map.on('click', 'listings-points', (e) => {
+                        if (routeStopAt(e.point)) return;  // a route stop on the same spot wins
                         const coordinates = e.features[0].geometry.coordinates.slice();
                         const properties = e.features[0].properties;
                         
