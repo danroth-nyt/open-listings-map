@@ -2409,6 +2409,7 @@
         // using Mapbox walking directions; if that request fails the
         // stops are joined with straight lines instead.
         // ============================================================
+        let walkingRoutesReady = Promise.resolve();  // set when loadListings starts
         let walkingRoutes = [];            // [{ id, name, color, ..., stops: [] }]
         let activeRouteId = '';
         const routePathCache = new Map();  // route id -> { geometry, meters, seconds, onStreets }
@@ -3084,6 +3085,10 @@
             try {
                 console.log('Starting to fetch listings...');
                 
+                // Walking routes are built in the database and take a few
+                // seconds, so the map does not wait for them (never throws)
+                walkingRoutesReady = loadWalkingRoutes();
+
                 // Fetch pre-formatted GeoJSON features from the view, and the
                 // building details alongside (optional, never throws)
                 const [{ data, error }] = await Promise.all([
@@ -3091,8 +3096,7 @@
                         .from('map_listings_geojson')
                         .select('feature')
                         .limit(1000),  // Limit to prevent timeout
-                    loadBuildingData(),
-                    loadWalkingRoutes()
+                    loadBuildingData()
                 ]);
                 
                 console.log('Fetch complete. Data:', data);
@@ -3241,7 +3245,7 @@
                     addTargetsLayer();
                     applyColorMode();
                     applyTargetsVisibility();
-                    setupRouteControl();
+                    walkingRoutesReady.then(setupRouteControl);
                     
                     // Add click handler for popups
                     map.on('click', 'listings-points', (e) => {
