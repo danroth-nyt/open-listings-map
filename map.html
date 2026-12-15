@@ -777,7 +777,7 @@
         .route-panel-actions {
             display: flex;
             flex-wrap: wrap;
-            gap: 6px;
+            gap: 6px 14px;
             margin-top: 8px;
         }
 
@@ -2412,10 +2412,32 @@
         let walkingRoutesReady = Promise.resolve();  // set when loadListings starts
         let walkingRoutes = [];            // [{ id, name, color, ..., stops: [] }]
         let activeRouteId = '';
+        let walkStart = null;              // { label, address } from map_walk_start(), signed-in only
         const routePathCache = new Map();  // route id -> { geometry, meters, seconds, onStreets }
         const STOP_MINUTES = 5;            // time planned at each stop
 
+        // Where Google Maps links start from (for example home). The address
+        // lives only in Supabase (enrich.walk_start, see sql/map_walk_start.sql)
+        // and is read after sign-in, so it is never part of the public site.
+        async function loadWalkStart() {
+            try {
+                const { data, error } = await supabaseClient.rpc('map_walk_start');
+                if (error) {
+                    console.warn('Walk start not available:', error.message);
+                    return;
+                }
+                const row = (data || [])[0];
+                if (row && row.address) walkStart = { label: row.label || 'Home', address: row.address };
+            } catch (error) {
+                console.warn('Walk start request failed:', error);
+            }
+        }
+
         async function loadWalkingRoutes() {
+            await Promise.all([loadWalkingRoutesOnly(), loadWalkStart()]);
+        }
+
+        async function loadWalkingRoutesOnly() {
             try {
                 const { data, error } = await supabaseClient.rpc('map_walking_routes');
                 if (error) {
@@ -2610,21 +2632,59 @@
             };
         }
 
-        // Google Maps walking directions through every stop (origin, up to
-        // 9 waypoints, destination), for use on foot
-        function googleWalkUrl(route) {
-            const place = st => `${st.label}, New York, NY ${route.zip || ''}`.trim();
-            const stops = route.stops;
-            if (stops.length < 2 || stops.length > 11) return '';
+        // Google Maps directions links. Google takes an origin, up to 9
+        // waypoints and a destination, and drops waypoints for transit.
+        const GOOGLE_MAX_WAYPOINTS = 9;
+
+        function googleStopPlace(route, st) {
+            return `${st.label}, New York, NY ${route.zip || ''}`.trim();
+        }
+
+        function googleDirUrl(origin, places, mode) {
+            if (!origin || !places.length) return '';
+            const mid = places.slice(0, -1);
+            if (mid.length > GOOGLE_MAX_WAYPOINTS) return '';
             const params = new URLSearchParams({
                 api: '1',
-                origin: place(stops[0]),
-                destination: place(stops[stops.length - 1]),
-                travelmode: 'walking'
+                origin,
+                destination: places[places.length - 1],
+                travelmode: mode
             });
-            const mid = stops.slice(1, -1).map(place);
             if (mid.length) params.set('waypoints', mid.join('|'));
             return `https://www.google.com/maps/dir/?${params.toString()}`;
+        }
+
+        // Walking directions through every stop, starting at stop 1
+        function googleWalkUrl(route) {
+            const places = route.stops.map(st => googleStopPlace(route, st));
+            if (places.length < 2) return '';
+            return googleDirUrl(places[0], places.slice(1), 'walking');
+        }
+
+        // Walking directions from the start point (home) through every stop
+        function googleWalkFromStartUrl(route, start) {
+            if (!start || !start.address) return '';
+            return googleDirUrl(start.address, route.stops.map(st => googleStopPlace(route, st)), 'walking');
+        }
+
+        // Transit directions from the start point (home) to stop 1
+        function googleTransitToFirstUrl(route, start) {
+            if (!start || !start.address || !route.stops.length) return '';
+            return googleDirUrl(start.address, [googleStopPlace(route, route.stops[0])], 'transit');
+        }
+
+        function routeLinksHtml(route) {
+            const links = [];
+            const fromStart = googleWalkFromStartUrl(route, walkStart);
+            const toFirst = googleTransitToFirstUrl(route, walkStart);
+            const stopsOnly = googleWalkUrl(route);
+            const startName = walkStart ? walkStart.label.toLowerCase() : '';
+            if (fromStart) links.push(['walk-from-start', fromStart, `Walk it from ${startName} ↗`]);
+            if (toFirst) links.push(['transit-to-first', toFirst, `Transit from ${startName} to stop 1 ↗`]);
+            if (stopsOnly) links.push(['walk-stops', stopsOnly, walkStart ? 'Walk the stops only ↗' : 'Walk it in Google Maps ↗']);
+            if (!links.length) return '';
+            return '<div class="route-panel-actions">' + links.map(([kind, url, text]) =>
+                `<a data-link="${kind}" href="${escapeHtmlAttr(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(text)}</a>`).join('') + '</div>';
         }
 
         function renderRoutePanel(route, path) {
@@ -2637,7 +2697,6 @@
             const listings = route.stops.filter(s => s.kind === 'listing').length;
             const targets = route.stops.length - listings;
             const walk = path ? formatWalk(path, route.stops.length) : { text: 'Working out the walking path…', note: '' };
-            const gUrl = googleWalkUrl(route);
             const collapsed = panel.classList.contains('collapsed') || (!panel.dataset.touched && window.innerWidth < 768);
             let html = `<div class="route-panel-head" style="--route-color:${escapeHtmlAttr(route.color)}">`;
             html += `<div class="route-panel-title"><span>${escapeHtml(route.name)}</span>`;
@@ -2646,7 +2705,7 @@
             html += `<div class="route-panel-meta" style="font-weight:400">${escapeHtml(walk.text)}</div>`;
             if (walk.note) html += `<div class="route-panel-note">${escapeHtml(walk.note)}</div>`;
             if (route.summary) html += `<div class="route-panel-note">${escapeHtml(route.summary)}</div>`;
-            if (gUrl) html += `<div class="route-panel-actions"><a href="${escapeHtmlAttr(gUrl)}" target="_blank" rel="noopener noreferrer">Walk it in Google Maps ↗</a></div>`;
+            html += routeLinksHtml(route);
             html += '</div>';
             html += `<ol class="route-stop-list" style="--route-color:${escapeHtmlAttr(route.color)}">`;
             if (route.startNote) {
