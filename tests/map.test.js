@@ -99,6 +99,10 @@ function run(rpcFails, opts = {}) {
             if (rpcFails) return { data: null, error: { message: 'Could not find the function' } };
             if (name === 'map_building_details') return { data: details, error: null };
             if (name === 'map_target_buildings') { state.rpcArgs = args; return { data: targets, error: null }; }
+            if (name === 'map_walk_start') {
+              if (opts.noStart) return { data: [], error: null };
+              return { data: [{ start_id: 'home', label: 'Home', address: '1 Example Pl, Testville, NY' }], error: null };
+            }
             if (name === 'map_walking_routes') {
               if (opts.slowRoutes) await new Promise(r => setTimeout(r, 250));
               state.routesAt = Date.now();
@@ -204,8 +208,30 @@ function noPageErrors(state, label) {
   assert(ptxt.includes('2.0 mi · 40 min walking · about 60 min with 5-min stops'), ptxt);
   assert(ptxt.includes('Listing · 1 open unit') && ptxt.includes('Target · introduce yourself'));
   assert(!ptxt.includes('null') && !ptxt.includes('undefined'), 'no empty start or end notes');
-  const gl = panel.querySelector('.route-panel-actions a').href;
-  assert(gl.includes('travelmode=walking') && gl.includes('waypoints=100+E+81st+St') && gl.includes('origin=110+E+83rd+St'), gl);
+  const link = k => { const a = panel.querySelector(`.route-panel-actions a[data-link="${k}"]`); return a ? new w.URL(a.href) : null; };
+  const gl = link('walk-stops');
+  assert.equal(gl.searchParams.get('origin'), '110 E 83rd St, New York, NY 10028');
+  assert.equal(gl.searchParams.get('waypoints'), '100 E 81st St, New York, NY 10028|150 E 81st St, New York, NY 10028');
+  assert.equal(gl.searchParams.get('travelmode'), 'walking');
+  // from home: home first, then every stop in order
+  const hl = link('walk-from-start');
+  assert(hl, 'walk from home link');
+  assert.equal(hl.origin + hl.pathname, 'https://www.google.com/maps/dir/');
+  assert.equal(hl.searchParams.get('origin'), '1 Example Pl, Testville, NY');
+  assert.equal(hl.searchParams.get('waypoints'), '110 E 83rd St, New York, NY 10028|100 E 81st St, New York, NY 10028|150 E 81st St, New York, NY 10028');
+  assert.equal(hl.searchParams.get('destination'), '150-156 E 84th St, New York, NY 10028');
+  assert.equal(hl.searchParams.get('travelmode'), 'walking');
+  const tl = link('transit-to-first');
+  assert.equal(tl.searchParams.get('origin'), '1 Example Pl, Testville, NY');
+  assert.equal(tl.searchParams.get('destination'), '110 E 83rd St, New York, NY 10028');
+  assert.equal(tl.searchParams.get('travelmode'), 'transit');
+  assert(!tl.searchParams.has('waypoints'), 'no waypoints on transit');
+  assert(ptxt.includes('Walk it from home') && ptxt.includes('Transit from home to stop 1') && ptxt.includes('Walk the stops only'), ptxt);
+  // more stops than Google takes: no from-home walking link, the rest stay
+  const many = { zip: '10028', stops: Array.from({ length: 11 }, (_, i) => ({ label: `${i + 1} E 81st St` })) };
+  assert.equal(w.googleWalkFromStartUrl(many, { address: 'x' }), '');
+  assert(w.googleWalkUrl(many), '11 stops still fit without home');
+  assert.equal(w.googleWalkFromStartUrl(many, null), '');
   assert(d.querySelectorAll('#legend-items .legend-route').length === 2, 'legend rows');
   assert(state.fit, 'fit to route');
   // click a stop in the list
@@ -251,6 +277,16 @@ function noPageErrors(state, label) {
   const r5 = await run(false, { slowRoutes: true });
   assert(r5.state.listingsAt && r5.state.listingsAt < r5.state.routesAt, 'map did not wait for routes');
   assert(!r5.dom.window.document.getElementById('route-control').classList.contains('hidden'), 'control after slow routes');
+  // no start point stored -> only the stops link, under its old name
+  const r6 = await run(false, { noStart: true });
+  const rs6 = r6.dom.window.document.getElementById('filter-route');
+  rs6.value = 'walk-10028'; rs6.dispatchEvent(new r6.dom.window.Event('change'));
+  await new Promise(r => setTimeout(r, 50));
+  const a6 = r6.dom.window.document.querySelectorAll('#route-panel .route-panel-actions a');
+  assert.equal(a6.length, 1);
+  assert.equal(a6[0].dataset.link, 'walk-stops');
+  assert(a6[0].textContent.includes('Walk it in Google Maps'));
+  noPageErrors(r6.state, 'no start point');
   console.log('ok  walking route fallbacks');
 
   // ---------- Database functions missing ----------
