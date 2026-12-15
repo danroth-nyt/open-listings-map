@@ -113,6 +113,12 @@ See [`docs/SUPABASE_SETUP_GUIDE.md`](docs/SUPABASE_SETUP_GUIDE.md) for detailed 
   - State persists across sessions and devices indefinitely
   - Visited units are dimmed for easy visual identification
   - Secure per-user storage via Supabase with Row Level Security
+- **Building Details** (needs `sql/map_building_details.sql`):
+  - Each popup shows the building's owner, managing agent, last sale, renovation permits in the last 12 months and open HPD violations, with a link to the deeds on ACRIS
+  - Tags on each building: Sold (last 18 months), Renovating, Small (6 to 30 units), Open violations
+  - "Building" filter and a "Color" switch that colors pins by those signals
+  - "Targets" toggle shows small owner-held buildings in 10028 and 10128 with no open listing, scored by recent sale, renovation, small owner and size
+  - If the SQL hasn't been run, these controls stay hidden and the map works as before
 - **Modern UI/UX**:
   - Beautiful serif typography (DM Serif Display + Source Sans 3)
   - Smooth animations and transitions
@@ -255,6 +261,7 @@ GMAPS_KEY=your_google_maps_api_key_here
 3. Add the following repository secrets:
    - `SUPABASE_URI` - Your PostgreSQL connection string
    - `GMAPS_KEY` - Your Google Maps API key
+   - `MAPBOX_TOKEN` - Your Mapbox public token (written into `config.js` when the site deploys)
 
 ### 4. Configure HTML Files
 
@@ -267,10 +274,11 @@ const SUPABASE_URL = 'https://your-project.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGc...'; // Your Supabase anonymous key
 ```
 
+**Mapbox key:** it is not stored in git. Copy `config.example.js` to `config.js` (gitignored) and put your Mapbox public token in it for local use. On GitHub Pages, the **Deploy map to Pages** workflow (`.github/workflows/deploy-pages.yml`) writes `config.js` from the `MAPBOX_TOKEN` repository secret. Pages must use **Settings > Pages > Source: GitHub Actions**.
+
 **Edit `map.html` (lines ~146-148):**
 
 ```javascript
-const MAPBOX_TOKEN = 'pk.eyJ1Ijoi...'; // Your Mapbox public token
 const SUPABASE_URL = 'https://your-project.supabase.co';
 const SUPABASE_ANON_KEY = 'eyJhbGc...'; // Your Supabase anonymous key
 ```
@@ -298,6 +306,14 @@ Run the SQL in [`sql/user_visited_units.sql`](sql/user_visited_units.sql) via Su
 - Visited status persists indefinitely until manually unmarked
 
 **This enables the checkbox feature** in unit popups to mark units as visited.
+
+#### Set Up Building Details (Optional)
+
+Run [`sql/map_building_details.sql`](sql/map_building_details.sql) in the Supabase SQL Editor. It creates two read-only functions for signed-in users:
+- `map_building_details()`: building facts for every address in `marts.unified_listings_vw`, read from the `enrich` schema (HPD registrations, ACRIS deeds, HPD violations, DOB permits)
+- `map_target_buildings(p_zips, p_min_score)`: scored target buildings with no open listing
+
+The `enrich` schema stays private; only these two functions are callable, and only by the `authenticated` role. To undo, drop both functions (see the file's header).
 
 #### Create User Accounts
 
