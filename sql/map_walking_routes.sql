@@ -11,6 +11,9 @@
 --     in 12 months +2, owner name on 3 or fewer buildings +2, 10+ units
 --     +1), score >= min_target_score, best first, filling up to
 --     max_stops. Buildings sold together in one deal share one stop.
+--   * Listings-only routes (route_kind = 'listings') skip target stops
+--     and fill every stop (up to max_stops) with open listings.
+--   * A route covers its zip, or every zip in zips when that is set.
 --   * Order: a short walk through the stops along the street grid,
 --     starting at the northernmost stop (nearest neighbour, then 2-opt).
 --   * "Why this stop" notes are written from the same data.
@@ -20,7 +23,7 @@
 -- signed-in users (role "authenticated") can call, the same rule as
 -- map_building_details() and map_target_buildings().
 --
--- Additive and safe to re-run. Roll back with:
+-- Additive and safe to re-run. Remove everything with:
 --   drop function if exists public.map_walking_routes();
 --   drop function if exists enrich.walk_order(double precision[], double precision[]);
 --   drop function if exists enrich.walk_label(text);
@@ -38,6 +41,18 @@ create table if not exists enrich.walk_routes (
     active            boolean not null default true,
     created_at        timestamptz not null default now()
 );
+
+-- Dec 15 2026: listings-only routes and routes that cover several zips
+alter table enrich.walk_routes
+    add column if not exists route_kind text not null default 'mixed',
+    add column if not exists zips text[];
+do $$
+begin
+    if not exists (select 1 from pg_constraint where conname = 'walk_routes_route_kind_check') then
+        alter table enrich.walk_routes
+            add constraint walk_routes_route_kind_check check (route_kind in ('mixed', 'listings'));
+    end if;
+end $$;
 
 alter table enrich.walk_routes enable row level security;
 revoke all on enrich.walk_routes from anon, authenticated;
@@ -161,7 +176,9 @@ begin
 end;
 $$;
 
-create or replace function public.map_walking_routes()
+-- The return columns changed (route_kind, stop_zip), so drop and recreate.
+drop function if exists public.map_walking_routes();
+create function public.map_walking_routes()
 returns table (
     route_id            text,
     route_name          text,
@@ -190,7 +207,9 @@ returns table (
     open_violations     int,
     open_class_c        int,
     open_units          int,
-    open_units_summary  text
+    open_units_summary  text,
+    route_kind          text,
+    stop_zip            text
 )
 language sql
 stable
@@ -198,19 +217,20 @@ security definer
 set search_path = ''
 as $$
     with routes as (
-        select * from enrich.walk_routes w where w.active
+        select w.*, coalesce(w.zips, array[w.zip]) as zip_list
+        from enrich.walk_routes w where w.active
     ),
-    -- listing_buildings and building_signals are views that take a few
-    -- seconds each, so read each one once.
     lbm as materialized (
         select x.listing_addr, x.bbl
         from enrich.listing_buildings x
         where x.bbl is not null
     ),
+    -- building_signals is a view that takes a moment, so read it once,
+    -- only for the zips the active routes cover.
     sig as materialized (
         select x.*
         from enrich.building_signals x
-        where x.zip in (select r.zip from routes r)
+        where x.zip in (select unnest(r.zip_list) from routes r)
     ),
     latest as (
         select v.source_name, max(v.filename_date) as d
@@ -258,10 +278,11 @@ as $$
                ) as why,
                p.latitude::double precision as lat, p.longitude::double precision as lng,
                row_number() over (partition by w.route_id order by lbd.oldest, lbd.n desc)::int as rank_no,
-               0 as sold_recent
+               0 as sold_recent,
+               p.zip::text as stop_zip
         from routes w
         join listing_bldgs lbd on true
-        join enrich.pluto_lots p on p.bbl = lbd.bbl and p.zip = w.zip
+        join enrich.pluto_lots p on p.bbl = lbd.bbl and p.zip = any (w.zip_list)
         left join sig b on b.bbl = lbd.bbl
         where p.latitude is not null
     ),
@@ -289,10 +310,11 @@ as $$
                     then s.last_deed_recorded::text || '|' || s.last_deed_amount::text || '|' || s.street_name
                     else s.bbl end as deal_key
         from routes w
-        join sig s on s.zip = w.zip
+        join sig s on s.zip = any (w.zip_list)
         join enrich.pluto_lots p on p.bbl = s.bbl
         left join reno r on r.bbl = s.bbl
-        where s.unit_count between 6 and 30
+        where w.route_kind = 'mixed'
+          and s.unit_count between 6 and 30
           and coalesce(s.building_class, '') !~ '^(C6|C8|D0|D4|R)'
           and s.bbl not in (select e.bbl from ever_listed e)
           and p.latitude is not null
@@ -312,7 +334,8 @@ as $$
                max(t.open_class_c) as class_c,
                avg(t.lat) as lat, avg(t.lng) as lng,
                min(t.street_name) as street,
-               string_agg(t.house_number, ' & ' order by t.house_number) as houses
+               string_agg(t.house_number, ' & ' order by t.house_number) as houses,
+               min(t.zip)::text as stop_zip
         from tgt t
         where t.score >= t.min_target_score
         group by t.route_id, t.deal_key
@@ -341,20 +364,23 @@ as $$
                g.lat, g.lng,
                row_number() over (partition by g.route_id
                                   order by g.score desc, g.deed_d desc nulls last, g.units_sum desc)::int as rank_no,
-               case when g.sold_2m then g.nb::int else 0 end as sold_recent
+               case when g.sold_2m then g.nb::int else 0 end as sold_recent,
+               g.stop_zip
         from tgt_groups g
     ),
     picked_listings as (
         select ls.* from listing_stops ls join routes w on w.route_id = ls.route_id
-        where ls.rank_no <= least(w.max_listings, w.max_stops)
+        where ls.rank_no <= case when w.route_kind = 'listings' then w.max_stops
+                                 else least(w.max_listings, w.max_stops) end
     ),
     picked_targets as (
         select ts.* from target_stops ts join routes w on w.route_id = ts.route_id
-        where ts.rank_no <= w.max_stops
+        where w.route_kind = 'mixed'
+          and ts.rank_no <= w.max_stops
               - (select count(*) from picked_listings pl where pl.route_id = ts.route_id)
     ),
     walk_stops as (
-        select x.route_id, x.kind, x.bbl, x.label, x.why, x.lat, x.lng, x.rank_no, x.sold_recent
+        select x.route_id, x.kind, x.bbl, x.label, x.why, x.lat, x.lng, x.rank_no, x.sold_recent, x.stop_zip
         from (select * from picked_listings union all select * from picked_targets) x
     ),
     grid as (
@@ -404,19 +430,27 @@ as $$
     select
         w.route_id, w.name, w.zip, w.color,
         null::text, null::text,
-        concat_ws(' ',
-            ri.nl || ' ' || case when ri.nl = 1 then 'listing' else 'listings' end || ' to preview and '
-              || ri.nt || ' ' || case when ri.nt = 1 then 'building' else 'buildings' end || ' to introduce yourself at.',
-            case when ri.sold_recent > 0
-                 then ri.sold_recent || ' of the buildings sold in the last two months.' end,
-            'Stops are picked from the newest listings and city data each time the map loads.'),
+        case when w.route_kind = 'listings' then
+            concat_ws(' ',
+                ri.nl || ' ' || case when ri.nl = 1 then 'building' else 'buildings' end
+                  || ' with open units to preview, longest on the list first.',
+                'Stops are picked from the newest BLDG and Solil files each time the map loads.')
+        else
+            concat_ws(' ',
+                ri.nl || ' ' || case when ri.nl = 1 then 'listing' else 'listings' end || ' to preview and '
+                  || ri.nt || ' ' || case when ri.nt = 1 then 'building' else 'buildings' end || ' to introduce yourself at.',
+                case when ri.sold_recent > 0
+                     then ri.sold_recent || ' of the buildings sold in the last two months.' end,
+                'Stops are picked from the newest listings and city data each time the map loads.')
+        end,
         n.stop_no, n.kind, n.bbl, n.label, n.why,
         n.lat, n.lng,
         b.unit_count, b.building_class, b.owner_company,
         b.owner_buildings, b.managing_agent, b.last_deed_recorded,
         b.last_deed_amount, b.last_deed_buyers,
         coalesce(rn.n, 0), rn.last, b.open_violations, b.open_class_c,
-        coalesce(u.n, 0), u.summary
+        coalesce(u.n, 0), u.summary,
+        w.route_kind, n.stop_zip
     from numbered n
     join enrich.walk_routes w on w.route_id = n.route_id
     join route_info ri on ri.route_id = n.route_id
@@ -435,6 +469,16 @@ revoke all on function enrich.walk_label(text) from public, anon, authenticated;
 --   update enrich.walk_routes set active = false where route_id = '...';
 insert into enrich.walk_routes (route_id, name, zip, color)
 values ('walk-10028', '10028 walk', '10028', '#E65100')
+on conflict (route_id) do nothing;
+
+-- Listings-only starter routes (Dec 15 2026). Open listings are spread
+-- thin, so each one covers a few neighbouring zips.
+insert into enrich.walk_routes (route_id, name, zip, zips, route_kind, color, max_stops)
+values
+    ('listings-ues', 'Upper East Side listings', '10028',
+     array['10021', '10028', '10065', '10075', '10128'], 'listings', '#1565C0', 10),
+    ('listings-midtown-east', 'Midtown East listings', '10022',
+     array['10016', '10017', '10022'], 'listings', '#6A1B9A', 10)
 on conflict (route_id) do nothing;
 
 notify pgrst, 'reload schema';

@@ -49,10 +49,15 @@ const routeRows = [
   R(3, 'target', '1099910029', '150 E 81st St', 40.776106, -73.956944),
   R(4, 'listing', '1099900044', '150-156 E 84th St', 40.7776671, -73.9559175),
 ];
+// A listings-only walk across two zips (rows carry route_kind and stop_zip)
+const L = (no, label, zip, lat, lng) => R(no, 'listing', '10998' + no, label, lat, lng, {
+  route_id: 'listings-ues', route_name: 'Upper East Side listings', color: '#1565C0', route_kind: 'listings', stop_zip: zip,
+  summary: '2 buildings with open units to preview, longest on the list first.', open_units: 1, open_units_summary: '2A 1BR $3,100 (BLDG)' });
+routeRows.push(L(2, '10 E 63rd St', '10065', 40.765, -73.970), L(1, '20 E 91st St', '10128', 40.784, -73.957));
 
 function run(rpcFails, opts = {}) {
   return new Promise(resolve => {
-    const state = { sources: {}, layers: {}, handlers: [], popups: [], paint: {}, layout: {}, pageErrors: [] };
+    const state = { sources: {}, layers: {}, handlers: [], popups: [], paint: {}, layout: {}, pageErrors: [], rpcCalls: [] };
     const dom = new JSDOM(html, {
       runScripts: 'dangerously', pretendToBeVisual: true,
       beforeParse(window) {
@@ -96,6 +101,7 @@ function run(rpcFails, opts = {}) {
                   getUser: async () => ({ data: { user: { id: 'u1' } } }), onAuthStateChange() {}, signOut: async () => ({}) },
           from: (t) => ({ select: () => t === 'map_listings_geojson' ? q(listings) : q([]) }),
           rpc: async (name, args) => {
+            state.rpcCalls.push(name);
             if (rpcFails) return { data: null, error: { message: 'Could not find the function' } };
             if (name === 'map_building_details') return { data: details, error: null };
             if (name === 'map_target_buildings') { state.rpcArgs = args; return { data: targets, error: null }; }
@@ -191,7 +197,12 @@ function noPageErrors(state, label) {
   const rc = d.getElementById('route-control');
   assert(!rc.classList.contains('hidden'), 'route control shown');
   const rs = d.getElementById('filter-route');
-  assert.equal(rs.options.length, 2);
+  assert.equal(rs.options.length, 3);
+  const groups = Array.from(rs.querySelectorAll('optgroup')).map(g => g.label + ': ' + Array.from(g.children).map(o => o.textContent).join(', '));
+  assert.deepEqual(groups, ['Listings only: Upper East Side listings', 'Listings and targets: 10028 walk']);
+  assert.equal(rs.options[0].value, '', 'Off first');
+  // one kind only -> no groups
+  assert(!w.routeOptionsHtml([{ id: 'a', name: 'A', kind: 'mixed' }]).includes('optgroup'));
   assert(!state.layers['route-line'], 'no route until picked');
   rs.value = 'walk-10028'; rs.dispatchEvent(new w.Event('change'));
   await new Promise(r => setTimeout(r, 50));
@@ -213,25 +224,19 @@ function noPageErrors(state, label) {
   assert.equal(gl.searchParams.get('origin'), '110 E 83rd St, New York, NY 10028');
   assert.equal(gl.searchParams.get('waypoints'), '100 E 81st St, New York, NY 10028|150 E 81st St, New York, NY 10028');
   assert.equal(gl.searchParams.get('travelmode'), 'walking');
-  // from home: home first, then every stop in order
-  const hl = link('walk-from-start');
-  assert(hl, 'walk from home link');
-  assert.equal(hl.origin + hl.pathname, 'https://www.google.com/maps/dir/');
-  assert.equal(hl.searchParams.get('origin'), '1 Example Pl, Testville, NY');
-  assert.equal(hl.searchParams.get('waypoints'), '110 E 83rd St, New York, NY 10028|100 E 81st St, New York, NY 10028|150 E 81st St, New York, NY 10028');
-  assert.equal(hl.searchParams.get('destination'), '150-156 E 84th St, New York, NY 10028');
-  assert.equal(hl.searchParams.get('travelmode'), 'walking');
-  const tl = link('transit-to-first');
-  assert.equal(tl.searchParams.get('origin'), '1 Example Pl, Testville, NY');
-  assert.equal(tl.searchParams.get('destination'), '110 E 83rd St, New York, NY 10028');
-  assert.equal(tl.searchParams.get('travelmode'), 'transit');
-  assert(!tl.searchParams.has('waypoints'), 'no waypoints on transit');
-  assert(ptxt.includes('Walk it from home') && ptxt.includes('Transit from home to stop 1') && ptxt.includes('Walk the stops only'), ptxt);
-  // more stops than Google takes: no from-home walking link, the rest stay
-  const many = { zip: '10028', stops: Array.from({ length: 11 }, (_, i) => ({ label: `${i + 1} E 81st St` })) };
-  assert.equal(w.googleWalkFromStartUrl(many, { address: 'x' }), '');
-  assert(w.googleWalkUrl(many), '11 stops still fit without home');
-  assert.equal(w.googleWalkFromStartUrl(many, null), '');
+  assert.equal(gl.searchParams.get('destination'), '150-156 E 84th St, New York, NY 10028');
+  assert.equal(gl.origin + gl.pathname, 'https://www.google.com/maps/dir/');
+  // one Google Maps link only, and nothing from the saved start point
+  const actions = panel.querySelectorAll('.route-panel-actions a');
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0].textContent, 'Walk it in Google Maps ↗');
+  assert(!ptxt.includes('from home') && !ptxt.includes('Transit'), ptxt);
+  assert(!panel.innerHTML.includes('Example Pl'), 'start address not used');
+  assert(!state.rpcCalls.includes('map_walk_start'), 'start point not read');
+  // Google takes 9 waypoints: 11 stops fit, 12 don't
+  const manyStops = n => ({ zip: '10028', stops: Array.from({ length: n }, (_, i) => ({ label: `${i + 1} E 81st St` })) });
+  assert(w.googleWalkUrl(manyStops(11)), '11 stops fit');
+  assert.equal(w.googleWalkUrl(manyStops(12)), '');
   assert(d.querySelectorAll('#legend-items .legend-route').length === 2, 'legend rows');
   assert(state.fit, 'fit to route');
   // click a stop in the list
@@ -260,6 +265,29 @@ function noPageErrors(state, label) {
   state.handlers.filter(h => h[0] === 'style.load').forEach(h => h[1]());
   assert(state.layers['route-line'], 're-added after style change');
   console.log('ok  walking route');
+
+  // ---------- Listings-only walk ----------
+  rs.value = 'listings-ues'; rs.dispatchEvent(new w.Event('change'));
+  await new Promise(r => setTimeout(r, 50));
+  const ltxt = panel.textContent;
+  assert(ltxt.includes('Upper East Side listings') && ltxt.includes('2 stops · listings only'), ltxt);
+  assert(!ltxt.includes('target'), ltxt);
+  assert.deepEqual(state.sources['route-stops'].data.features.map(f => f.properties.kind), ['listing', 'listing']);
+  assert.equal(state.paint['route-line']['line-color'], '#1565C0');
+  const legendTxt = d.getElementById('legend-items').textContent;
+  assert.equal(d.querySelectorAll('#legend-items .legend-route').length, 1, 'no target legend row');
+  assert(legendTxt.includes('Walk stop: listing') && !legendTxt.includes('Walk stop: target'));
+  // each stop keeps its own zip in the Google links
+  const lw = link('walk-stops');
+  assert.equal(lw.searchParams.get('origin'), '20 E 91st St, New York, NY 10128');
+  assert.equal(lw.searchParams.get('destination'), '10 E 63rd St, New York, NY 10065');
+  assert.equal(panel.querySelectorAll('.route-panel-actions a').length, 1);
+  // and off again
+  rs.value = ''; rs.dispatchEvent(new w.Event('change'));
+  await new Promise(r => setTimeout(r, 20));
+  assert(!state.layers['route-line'] && panel.classList.contains('hidden'));
+  noPageErrors(state, 'listings-only walk');
+  console.log('ok  listings-only walk');
 
   // directions fail -> straight dashed line
   const r3 = await run(false, { directionsFail: true });
