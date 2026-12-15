@@ -121,10 +121,11 @@ See [`docs/SUPABASE_SETUP_GUIDE.md`](docs/SUPABASE_SETUP_GUIDE.md) for detailed 
   - If the SQL hasn't been run, these controls stay hidden and the map works as before
 - **Walking Routes** (needs `sql/map_walking_routes.sql`):
   - The database builds each route itself every time the map loads: it picks the open listings that have waited longest plus the best-scoring target buildings in the route's zip, groups buildings sold together in one deal, and puts the stops in walking order
+  - Listings-only walks (`route_kind = 'listings'`) skip target buildings and fill every stop with open listings; they can cover several zips (`zips`), since open listings are spread thin. They are listed under "Listings only" in the Walk picker, and "Off" turns any walk off
   - "Walk" picker in the filter bar draws a route: a street-following walking path (Mapbox walking directions) with numbered stops in order
   - Filled stops are buildings with open units to preview; white stops are target buildings with nothing listed, to introduce yourself at
   - A stop list shows the distance, walking time, time with stops, and a "Walk it in Google Maps" link with every stop as a waypoint
-  - With a saved start point (needs `sql/map_walk_start.sql`), the panel also links to "Walk it from home" (Google Maps walking directions from the start through every stop) and "Transit from home to stop 1"; the start address stays in Supabase and is read only after sign-in
+  - With a saved start point (needs `sql/map_walk_start.sql`), the panel shows two steps instead: "1. Get there", transit from home to stop 1, and "2. The walk", walking directions from stop 1 through the last stop (Google Maps can't mix transit and walking in one link). The start address stays in Supabase and is read only after sign-in
   - Each stop's popup has a short "why this stop" note, the units open there right now, and the building card
   - Open the map straight on a route with `map.html?route=<route_id>`
 - **Modern UI/UX**:
@@ -325,9 +326,9 @@ The `enrich` schema stays private; only these two functions are callable, and on
 
 #### Set Up Walking Routes (Optional)
 
-Run [`sql/map_walking_routes.sql`](sql/map_walking_routes.sql) in the Supabase SQL Editor. It adds one settings table in the private `enrich` schema (`walk_routes`, one row per route: name, zip, color, how many stops and listings, the lowest target score), two helper functions (`enrich.walk_label`, `enrich.walk_order`) and one read-only function for signed-in users, `map_walking_routes()`. That function picks, orders and describes the stops from the newest listings and city data on every call, so nothing is hand-entered. It starts with one route, for 10028. To add a neighborhood, insert another row in `enrich.walk_routes`; to hide one, set `active` to false. To undo, drop the function, the two helpers and the table (see the file's header).
+Run [`sql/map_walking_routes.sql`](sql/map_walking_routes.sql) in the Supabase SQL Editor. It adds one settings table in the private `enrich` schema (`walk_routes`, one row per route: name, zip, color, how many stops and listings, the lowest target score), two helper functions (`enrich.walk_label`, `enrich.walk_order`) and one read-only function for signed-in users, `map_walking_routes()`. That function picks, orders and describes the stops from the newest listings and city data on every call, so nothing is hand-entered. It starts with one mixed route for 10028 and two listings-only walks (Upper East Side and Midtown East). To add a neighborhood, insert another row in `enrich.walk_routes` (set `route_kind` to `'listings'` and `zips` to an array of zips for a listings-only walk); to hide one, set `active` to false. To undo, drop the function, the two helpers and the table (see the file's header).
 
-To start the Google Maps links from a saved place such as home, run [`sql/map_walk_start.sql`](sql/map_walk_start.sql), then insert your start in `enrich.walk_start` (the file's header shows the statement). Keep the address out of the repo; the map reads it through `map_walk_start()`, which only signed-in users can call. Google Maps takes at most 9 stops between the start and the last stop, so a route with more than 10 stops shows only the stops-only and transit links.
+To start the Google Maps links from a saved place such as home, run [`sql/map_walk_start.sql`](sql/map_walk_start.sql), then insert your start in `enrich.walk_start` (the file's header shows the statement). Keep the address out of the repo; the map reads it through `map_walk_start()`, which only signed-in users can call. Google Maps takes at most 9 waypoints, so a route with more than 11 stops shows only the transit link.
 
 #### Create User Accounts
 

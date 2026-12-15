@@ -787,6 +787,24 @@
             text-decoration: none;
         }
 
+        .route-panel-actions.steps {
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .route-link-step {
+            display: flex;
+            align-items: baseline;
+            gap: 8px;
+        }
+
+        .route-link-step-label {
+            flex: 0 0 auto;
+            min-width: 82px;
+            color: #6c757d;
+            font-weight: 500;
+        }
+
         .route-stop-list {
             list-style: none;
             margin: 0;
@@ -2336,7 +2354,8 @@
                 <div class="legend-item">
                     <div class="legend-route" style="border-color:${c};background:${c};"></div>
                     <span>Walk stop: listing</span>
-                </div>
+                </div>`;
+                if (activeRoute.stops.some(st => st.kind !== 'listing')) html += `
                 <div class="legend-item">
                     <div class="legend-route" style="border-color:${c};background:#ffffff;"></div>
                     <span>Walk stop: target</span>
@@ -2404,8 +2423,10 @@
         // ============================================================
         // WALKING ROUTES from public.map_walking_routes() (signed-in
         // only, see sql/map_walking_routes.sql): numbered stops in
-        // walking order that mix open listings to preview with target
-        // buildings to introduce yourself at. The path follows streets
+        // walking order. A "mixed" walk mixes open listings to preview
+        // with target buildings to introduce yourself at; a "listings"
+        // walk is open listings only. Routes are stored in
+        // enrich.walk_routes and picked from the Walk menu. The path follows streets
         // using Mapbox walking directions; if that request fails the
         // stops are joined with straight lines instead.
         // ============================================================
@@ -2451,6 +2472,7 @@
                         byId.set(row.route_id, {
                             id: row.route_id,
                             name: row.route_name,
+                            kind: row.route_kind === 'listings' ? 'listings' : 'mixed',
                             zip: row.zip,
                             color: row.color || '#E65100',
                             startNote: row.start_note,
@@ -2476,8 +2498,7 @@
                 control.classList.add('hidden');
                 return;
             }
-            select.innerHTML = '<option value="">Off</option>' + walkingRoutes
-                .map(r => `<option value="${escapeHtmlAttr(r.id)}">${escapeHtml(r.name)}</option>`).join('');
+            select.innerHTML = routeOptionsHtml(walkingRoutes);
             control.classList.remove('hidden');
             // Open the map straight on a route with ?route=<id>
             const wanted = new URLSearchParams(window.location.search).get('route');
@@ -2485,6 +2506,19 @@
                 select.value = wanted;
                 showWalkingRoute(wanted);
             }
+        }
+
+        // Walk menu: "Off", then listings-only walks and walks with targets
+        // in their own groups (no groups when there is only one kind).
+        function routeOptionsHtml(routes) {
+            const opt = r => `<option value="${escapeHtmlAttr(r.id)}">${escapeHtml(r.name)}</option>`;
+            const listingsOnly = routes.filter(r => r.kind === 'listings');
+            const mixed = routes.filter(r => r.kind !== 'listings');
+            let html = '<option value="">Off</option>';
+            if (!listingsOnly.length || !mixed.length) return html + routes.map(opt).join('');
+            html += `<optgroup label="Listings only">${listingsOnly.map(opt).join('')}</optgroup>`;
+            html += `<optgroup label="Listings and targets">${mixed.map(opt).join('')}</optgroup>`;
+            return html;
         }
 
         function getActiveRoute() {
@@ -2633,11 +2667,14 @@
         }
 
         // Google Maps directions links. Google takes an origin, up to 9
-        // waypoints and a destination, and drops waypoints for transit.
+        // waypoints and a destination, drops waypoints for transit, and
+        // can't mix transit and walking in one link. So from the start
+        // point (home) there are two links: transit to stop 1, then the
+        // walk through the stops.
         const GOOGLE_MAX_WAYPOINTS = 9;
 
         function googleStopPlace(route, st) {
-            return `${st.label}, New York, NY ${route.zip || ''}`.trim();
+            return `${st.label}, New York, NY ${st.stop_zip || route.zip || ''}`.trim();
         }
 
         function googleDirUrl(origin, places, mode) {
@@ -2661,30 +2698,34 @@
             return googleDirUrl(places[0], places.slice(1), 'walking');
         }
 
-        // Walking directions from the start point (home) through every stop
-        function googleWalkFromStartUrl(route, start) {
-            if (!start || !start.address) return '';
-            return googleDirUrl(start.address, route.stops.map(st => googleStopPlace(route, st)), 'walking');
-        }
-
         // Transit directions from the start point (home) to stop 1
         function googleTransitToFirstUrl(route, start) {
             if (!start || !start.address || !route.stops.length) return '';
             return googleDirUrl(start.address, [googleStopPlace(route, route.stops[0])], 'transit');
         }
 
+        function routeLink(kind, url, text) {
+            return `<a data-link="${kind}" href="${escapeHtmlAttr(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(text)}</a>`;
+        }
+
+        // With a start point: two numbered steps, "Get there" (transit from
+        // home to stop 1) and "The walk" (stop 1 to the last stop on foot).
+        // Without one: a single link for the walk.
         function routeLinksHtml(route) {
-            const links = [];
-            const fromStart = googleWalkFromStartUrl(route, walkStart);
             const toFirst = googleTransitToFirstUrl(route, walkStart);
             const stopsOnly = googleWalkUrl(route);
-            const startName = walkStart ? walkStart.label.toLowerCase() : '';
-            if (fromStart) links.push(['walk-from-start', fromStart, `Walk it from ${startName} ↗`]);
-            if (toFirst) links.push(['transit-to-first', toFirst, `Transit from ${startName} to stop 1 ↗`]);
-            if (stopsOnly) links.push(['walk-stops', stopsOnly, walkStart ? 'Walk the stops only ↗' : 'Walk it in Google Maps ↗']);
-            if (!links.length) return '';
-            return '<div class="route-panel-actions">' + links.map(([kind, url, text]) =>
-                `<a data-link="${kind}" href="${escapeHtmlAttr(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(text)}</a>`).join('') + '</div>';
+            const last = route.stops.length;
+            if (!toFirst) {
+                return stopsOnly ? `<div class="route-panel-actions">${routeLink('walk-stops', stopsOnly, 'Walk it in Google Maps ↗')}</div>` : '';
+            }
+            const startName = walkStart.label.toLowerCase();
+            const step = (label, link) =>
+                `<div class="route-link-step"><span class="route-link-step-label">${escapeHtml(label)}</span>${link}</div>`;
+            let html = '<div class="route-panel-actions steps">';
+            html += step('1. Get there', routeLink('transit-to-first', toFirst, `Transit from ${startName} to stop 1 ↗`));
+            if (stopsOnly) html += step('2. The walk', routeLink('walk-stops', stopsOnly, `Walk stops 1 to ${last} ↗`));
+            html += '</div>';
+            return html;
         }
 
         function renderRoutePanel(route, path) {
@@ -2701,7 +2742,10 @@
             let html = `<div class="route-panel-head" style="--route-color:${escapeHtmlAttr(route.color)}">`;
             html += `<div class="route-panel-title"><span>${escapeHtml(route.name)}</span>`;
             html += `<button type="button" class="route-panel-toggle" id="route-panel-toggle">${collapsed ? 'Show stops' : 'Hide stops'}</button></div>`;
-            html += `<div class="route-panel-meta">${route.stops.length} stops · ${listings} ${listings === 1 ? 'listing' : 'listings'} · ${targets} ${targets === 1 ? 'target' : 'targets'}</div>`;
+            const mix = route.kind === 'listings' || !targets
+                ? 'listings only'
+                : `${listings} ${listings === 1 ? 'listing' : 'listings'} · ${targets} ${targets === 1 ? 'target' : 'targets'}`;
+            html += `<div class="route-panel-meta">${route.stops.length} stops · ${mix}</div>`;
             html += `<div class="route-panel-meta" style="font-weight:400">${escapeHtml(walk.text)}</div>`;
             if (walk.note) html += `<div class="route-panel-note">${escapeHtml(walk.note)}</div>`;
             if (route.summary) html += `<div class="route-panel-note">${escapeHtml(route.summary)}</div>`;
